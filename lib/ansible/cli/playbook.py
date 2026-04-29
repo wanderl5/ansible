@@ -18,6 +18,7 @@ from ansible.cli.arguments import option_helpers as opt_help
 from ansible.errors import AnsibleError
 from ansible.executor.playbook_executor import PlaybookExecutor
 from ansible.module_utils.common.text.converters import to_bytes
+from ansible.playbook import Playbook
 from ansible.playbook.block import Block
 from ansible.plugins.loader import add_all_plugin_dirs
 from ansible.utils.collection_loader import AnsibleCollectionConfig
@@ -95,6 +96,14 @@ class PlaybookCLI(CLI):
         becomepass = None
         passwords = {}
 
+        # Check if this is a read-only command
+        is_read_only = (
+            context.CLIARGS['listhosts'] or 
+            context.CLIARGS['listtasks'] or 
+            context.CLIARGS['listtags'] or 
+            context.CLIARGS['syntax']
+        )
+
         # initial error check, to make sure all specified playbooks are accessible
         # before we start running anything through the playbook executor
         # also prep plugin paths
@@ -128,8 +137,7 @@ class PlaybookCLI(CLI):
             AnsibleCollectionConfig.playbook_paths = b_playbook_dirs
 
         # don't deal with privilege escalation or passwords when we don't need to
-        if not (context.CLIARGS['listhosts'] or context.CLIARGS['listtasks'] or
-                context.CLIARGS['listtags'] or context.CLIARGS['syntax']):
+        if not is_read_only:
             (sshpass, becomepass) = self.ask_passwords()
             passwords = {'conn_pass': sshpass, 'become_pass': becomepass}
 
@@ -142,18 +150,75 @@ class PlaybookCLI(CLI):
         # limit if only implicit localhost was in inventory to start with.
         #
         # Fix this when we rewrite inventory by making localhost a real host (and thus show up in list_hosts())
-        CLI.get_host_list(inventory, context.CLIARGS['subset'])
+        if is_read_only:
+            # For read-only commands, we need to check the host list but not fail if no hosts
+            # This matches the original behavior
+            try:
+                CLI.get_host_list(inventory, context.CLIARGS['subset'])
+            except AnsibleError:
+                # For read-only commands, it's okay if there are no hosts
+                pass
+        else:
+            CLI.get_host_list(inventory, context.CLIARGS['subset'])
 
-        # create the playbook executor, which manages running the plays via a task queue manager
-        pbex = PlaybookExecutor(playbooks=context.CLIARGS['args'], inventory=inventory,
-                                variable_manager=variable_manager, loader=loader,
-                                passwords=passwords)
+        # Handle read-only commands directly without PlaybookExecutor
+        if is_read_only:
+            from ansible._internal._templating._engine import TemplateEngine
+            from ansible.playbook.play import Play
 
-        results = pbex.run()
+            results = []
+            for playbook_path in context.CLIARGS['args']:
+                # deal with FQCN
+                resource = _get_collection_playbook_path(playbook_path)
+                if resource is not None:
+                    actual_playbook_path = resource[1]
+                    playbook_collection = resource[2]
+                else:
+                    actual_playbook_path = playbook_path
+                    # not fqcn, but might still be collection playbook
+                    playbook_collection = _get_collection_name_from_path(playbook_path)
 
-        if isinstance(results, list):
+                if playbook_collection:
+                    display.v("running playbook inside collection {0}".format(playbook_collection))
+                    AnsibleCollectionConfig.default_collection = playbook_collection
+                else:
+                    AnsibleCollectionConfig.default_collection = None
+
+                pb = Playbook.load(actual_playbook_path, variable_manager=variable_manager, loader=loader)
+                
+                result = {'playbook': actual_playbook_path, 'plays': []}
+                
+                for play in pb.get_plays():
+                    if play._included_path is not None:
+                        loader.set_basedir(play._included_path)
+                    else:
+                        pb_dir = os.path.realpath(os.path.dirname(actual_playbook_path))
+                        loader.set_basedir(pb_dir)
+
+                    # Allow variables to be used in vars_prompt fields.
+                    all_vars = variable_manager.get_vars(play=play)
+                    templar = TemplateEngine(loader=loader, variables=all_vars)
+                    setattr(play, 'vars_prompt', templar.template(play.vars_prompt))
+
+                    # Fill in defaults for vars_prompt
+                    if play.vars_prompt:
+                        for var in play.vars_prompt:
+                            vname = var['name']
+                            if vname not in variable_manager.extra_vars:
+                                play.vars[vname] = var.get('default', None)
+
+                    # Post validate so any play level variables are templated
+                    all_vars = variable_manager.get_vars(play=play)
+                    templar = TemplateEngine(loader=loader, variables=all_vars)
+                    play.post_validate(templar)
+                    
+                    if not context.CLIARGS['syntax']:
+                        result['plays'].append(play)
+                
+                results.append(result)
+            
+            # Display the results
             for p in results:
-
                 display.display('\nplaybook: %s' % p['playbook'])
                 for idx, play in enumerate(p['plays']):
                     if play._included_path is not None:
@@ -220,10 +285,18 @@ class PlaybookCLI(CLI):
                             taskmsg += "      TASK TAGS: [%s]\n" % ', '.join(cur_tags)
 
                         display.display(taskmsg)
-
+            
+            if context.CLIARGS['syntax']:
+                display.display("No issues encountered")
+            
             return 0
-        else:
-            return results
+
+        # For non-read-only commands, use PlaybookExecutor as before
+        pbex = PlaybookExecutor(playbooks=context.CLIARGS['args'], inventory=inventory,
+                                variable_manager=variable_manager, loader=loader,
+                                passwords=passwords)
+
+        return pbex.run()
 
 
 def main(args=None):

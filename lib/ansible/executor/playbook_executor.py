@@ -74,10 +74,12 @@ class PlaybookExecutor:
         entrylist = []
         entry = {}
         try:
-            # preload become/connection/shell to set config defs cached
-            list(connection_loader.all(class_only=True))
-            list(shell_loader.all(class_only=True))
-            list(become_loader.all(class_only=True))
+            # Only preload plugins if we're not doing a read-only operation
+            if self._tqm is not None:
+                # preload become/connection/shell to set config defs cached
+                list(connection_loader.all(class_only=True))
+                list(shell_loader.all(class_only=True))
+                list(become_loader.all(class_only=True))
 
             for playbook in self._playbooks:
 
