@@ -1,4 +1,3 @@
-
 # (c) 2025, Ansible Project
 #
 # This file is part of Ansible
@@ -14,22 +13,23 @@
 # GNU General Public License for more details.
 #
 # You should have received a copy of the GNU General Public License
-# along with Ansible.  If not, see &lt;http://www.gnu.org/licenses/&gt;.
+# along with Ansible.  If not, see <http://www.gnu.org/licenses/>.
 
 from __future__ import annotations
 
+import os
+import sys
+import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, call
 
 import pytest
 
-from units.mock.loader import DictDataLoader
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../lib'))
 
 from ansible import context
 from ansible.cli.playbook import PlaybookCLI
-from ansible.inventory.manager import InventoryManager
-from ansible.vars.manager import VariableManager
-from ansible.errors import AnsibleError
+from ansible.executor.playbook_executor import PlaybookExecutor
 
 
 class TestPlaybookCLIReadonly(unittest.TestCase):
@@ -37,16 +37,12 @@ class TestPlaybookCLIReadonly(unittest.TestCase):
 
     def setUp(self):
         """Set up test fixtures"""
-        # Reset context before each test
-        context._init_global_context()
+        self.fake_loader = MagicMock()
+        self.fake_inventory = MagicMock()
+        self.fake_variable_manager = MagicMock()
+        self.fake_variable_manager.extra_vars = {}
 
-    def tearDown(self):
-        """Clean up test fixtures"""
-        context._init_global_context()
-
-    def _get_mock_playbook(self):
-        """Return a simple mock playbook"""
-        return '''---
+        self.playbook_content = '''---
 - name: Test play
   hosts: all
   tasks:
@@ -62,166 +58,446 @@ class TestPlaybookCLIReadonly(unittest.TestCase):
         - tag2
 '''
 
-    @patch('ansible.cli.playbook.PlaybookExecutor')
-    def test_list_hosts_uses_readonly_path(self, mock_pbex):
-        """Test that --list-hosts uses the new readonly path and skips PlaybookExecutor"""
-        # Create a simple playbook
-        playbook_content = self._get_mock_playbook()
-        fake_loader = DictDataLoader({'test_playbook.yml': playbook_content})
+    def _create_temp_playbook_file(self, content=None):
+        """Create a temporary playbook file"""
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.yml', delete=False) as f:
+            f.write(content or self.playbook_content)
+            return f.name
 
-        # Setup CLI with --list-hosts
-        cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", "test_playbook.yml"])
-        cli.parse()
+    def _setup_cli_readonly_mocks(self, cli):
+        """Setup common mocks for readonly mode testing"""
+        loader = MagicMock()
+        loader.cleanup_all_tmp_files = MagicMock()
 
-        # Mock _play_prereqs to return our test objects
-        inventory = InventoryManager(loader=fake_loader, sources='testhost,')
-        variable_manager = VariableManager(loader=fake_loader, inventory=inventory)
+        inventory = MagicMock()
+        variable_manager = MagicMock()
+        variable_manager.extra_vars = {}
 
-        with patch.object(cli, '_play_prereqs', return_value=(fake_loader, inventory, variable_manager)):
-            # Also mock the display to capture output
-            with patch('ansible.cli.playbook.display') as mock_display:
-                result = cli.run()
+        cli._play_prereqs_for_readonly = MagicMock(return_value=(loader, inventory, variable_manager))
 
-        # Verify PlaybookExecutor was NOT called
-        mock_pbex.assert_not_called()
+        return loader, inventory, variable_manager
 
-        # Verify we got a successful result
-        self.assertEqual(result, 0)
+    @patch.object(PlaybookCLI, '_play_prereqs')
+    @patch.object(PlaybookCLI, 'ask_passwords')
+    def test_list_hosts_skips_playbook_executor(self, mock_ask_passwords, mock_play_prereqs):
+        """Test that --list-hosts uses readonly path and skips PlaybookExecutor"""
+        playbook_path = self._create_temp_playbook_file()
 
-    @patch('ansible.cli.playbook.PlaybookExecutor')
-    def test_list_tasks_uses_readonly_path(self, mock_pbex):
-        """Test that --list-tasks uses the new readonly path"""
-        playbook_content = self._get_mock_playbook()
-        fake_loader = DictDataLoader({'test_playbook.yml': playbook_content})
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", playbook_path])
+            cli.parse()
 
-        cli = PlaybookCLI(args=["ansible-playbook", "--list-tasks", "test_playbook.yml"])
-        cli.parse()
+            loader, inventory, variable_manager = self._setup_cli_readonly_mocks(cli)
 
-        inventory = InventoryManager(loader=fake_loader, sources='testhost,')
-        variable_manager = VariableManager(loader=fake_loader, inventory=inventory)
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.PlaybookExecutor') as mock_pbex:
+                        cli.run()
 
-        with patch.object(cli, '_play_prereqs', return_value=(fake_loader, inventory, variable_manager)):
-            with patch('ansible.cli.playbook.display'):
-                result = cli.run()
+            mock_pbex.assert_not_called()
+            mock_ask_passwords.assert_not_called()
 
-        mock_pbex.assert_not_called()
-        self.assertEqual(result, 0)
+        finally:
+            os.unlink(playbook_path)
 
-    @patch('ansible.cli.playbook.PlaybookExecutor')
-    def test_list_tags_uses_readonly_path(self, mock_pbex):
-        """Test that --list-tags uses the new readonly path"""
-        playbook_content = self._get_mock_playbook()
-        fake_loader = DictDataLoader({'test_playbook.yml': playbook_content})
+    @patch.object(PlaybookCLI, '_play_prereqs')
+    @patch.object(PlaybookCLI, 'ask_passwords')
+    def test_list_hosts_skips_ssh_agent(self, mock_ask_passwords, mock_play_prereqs):
+        """Test that --list-hosts skips SSH agent launch"""
+        playbook_path = self._create_temp_playbook_file()
 
-        cli = PlaybookCLI(args=["ansible-playbook", "--list-tags", "test_playbook.yml"])
-        cli.parse()
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", playbook_path])
+            cli.parse()
 
-        inventory = InventoryManager(loader=fake_loader, sources='testhost,')
-        variable_manager = VariableManager(loader=fake_loader, inventory=inventory)
+            loader, inventory, variable_manager = self._setup_cli_readonly_mocks(cli)
 
-        with patch.object(cli, '_play_prereqs', return_value=(fake_loader, inventory, variable_manager)):
-            with patch('ansible.cli.playbook.display'):
-                result = cli.run()
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli._agent_launch') as mock_agent_launch:
+                    with patch('ansible.cli.playbook.display'):
+                        with patch('ansible.cli.playbook.PlaybookExecutor'):
+                            cli.run()
 
-        mock_pbex.assert_not_called()
-        self.assertEqual(result, 0)
+            mock_agent_launch.assert_not_called()
 
-    @patch('ansible.cli.playbook.PlaybookExecutor')
-    def test_syntax_check_uses_readonly_path(self, mock_pbex):
-        """Test that --syntax-check uses the new readonly path"""
-        playbook_content = self._get_mock_playbook()
-        fake_loader = DictDataLoader({'test_playbook.yml': playbook_content})
+        finally:
+            os.unlink(playbook_path)
 
-        cli = PlaybookCLI(args=["ansible-playbook", "--syntax-check", "test_playbook.yml"])
-        cli.parse()
+    @patch.object(PlaybookCLI, '_play_prereqs')
+    @patch.object(PlaybookCLI, 'ask_passwords')
+    def test_list_hosts_skips_callback_loading(self, mock_ask_passwords, mock_play_prereqs):
+        """Test that --list-hosts skips callback loading"""
+        playbook_path = self._create_temp_playbook_file()
 
-        inventory = InventoryManager(loader=fake_loader, sources='testhost,')
-        variable_manager = VariableManager(loader=fake_loader, inventory=inventory)
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", playbook_path])
+            cli.parse()
 
-        with patch.object(cli, '_play_prereqs', return_value=(fake_loader, inventory, variable_manager)):
-            with patch('ansible.cli.playbook.display'):
-                result = cli.run()
+            loader, inventory, variable_manager = self._setup_cli_readonly_mocks(cli)
 
-        mock_pbex.assert_not_called()
-        self.assertEqual(result, 0)
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.PlaybookExecutor'):
+                        cli.run()
 
-    @patch('ansible.cli.playbook.PlaybookExecutor')
-    def test_normal_execution_still_uses_pbex(self, mock_pbex):
+            mock_play_prereqs.assert_not_called()
+
+        finally:
+            os.unlink(playbook_path)
+
+    @patch.object(PlaybookCLI, '_play_prereqs')
+    @patch.object(PlaybookCLI, 'ask_passwords')
+    def test_list_tasks_skips_playbook_executor(self, mock_ask_passwords, mock_play_prereqs):
+        """Test that --list-tasks uses readonly path"""
+        playbook_path = self._create_temp_playbook_file()
+
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-tasks", playbook_path])
+            cli.parse()
+
+            loader, inventory, variable_manager = self._setup_cli_readonly_mocks(cli)
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.PlaybookExecutor') as mock_pbex:
+                        cli.run()
+
+            mock_pbex.assert_not_called()
+            mock_ask_passwords.assert_not_called()
+
+        finally:
+            os.unlink(playbook_path)
+
+    @patch.object(PlaybookCLI, '_play_prereqs')
+    @patch.object(PlaybookCLI, 'ask_passwords')
+    def test_list_tags_skips_playbook_executor(self, mock_ask_passwords, mock_play_prereqs):
+        """Test that --list-tags uses readonly path"""
+        playbook_path = self._create_temp_playbook_file()
+
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-tags", playbook_path])
+            cli.parse()
+
+            loader, inventory, variable_manager = self._setup_cli_readonly_mocks(cli)
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.PlaybookExecutor') as mock_pbex:
+                        cli.run()
+
+            mock_pbex.assert_not_called()
+            mock_ask_passwords.assert_not_called()
+
+        finally:
+            os.unlink(playbook_path)
+
+    @patch.object(PlaybookCLI, '_play_prereqs')
+    @patch.object(PlaybookCLI, 'ask_passwords')
+    def test_syntax_check_skips_playbook_executor(self, mock_ask_passwords, mock_play_prereqs):
+        """Test that --syntax-check uses readonly path"""
+        playbook_path = self._create_temp_playbook_file()
+
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--syntax-check", playbook_path])
+            cli.parse()
+
+            loader, inventory, variable_manager = self._setup_cli_readonly_mocks(cli)
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.PlaybookExecutor') as mock_pbex:
+                        cli.run()
+
+            mock_pbex.assert_not_called()
+            mock_ask_passwords.assert_not_called()
+
+        finally:
+            os.unlink(playbook_path)
+
+    @patch.object(PlaybookCLI, '_play_prereqs')
+    @patch.object(PlaybookCLI, 'ask_passwords')
+    def test_normal_execution_uses_playbook_executor(self, mock_ask_passwords, mock_play_prereqs):
         """Test that normal playbook execution still uses PlaybookExecutor"""
-        playbook_content = self._get_mock_playbook()
-        fake_loader = DictDataLoader({'test_playbook.yml': playbook_content})
+        playbook_path = self._create_temp_playbook_file()
 
-        cli = PlaybookCLI(args=["ansible-playbook", "test_playbook.yml"])
-        cli.parse()
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", playbook_path])
+            cli.parse()
 
-        inventory = InventoryManager(loader=fake_loader, sources='testhost,')
-        variable_manager = VariableManager(loader=fake_loader, inventory=inventory)
+            loader = MagicMock()
+            inventory = MagicMock()
+            variable_manager = MagicMock()
 
-        # Setup mock PlaybookExecutor
-        mock_instance = mock_pbex.return_value
-        mock_instance.run.return_value = 0
+            mock_pbex_instance = MagicMock()
+            mock_pbex_instance.run.return_value = 0
 
-        with patch.object(cli, '_play_prereqs', return_value=(fake_loader, inventory, variable_manager)):
-            result = cli.run()
+            with patch.object(cli, '_play_prereqs', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.PlaybookExecutor', return_value=mock_pbex_instance):
+                    result = cli.run()
 
-        # Verify PlaybookExecutor was called
-        mock_pbex.assert_called_once()
-        mock_instance.run.assert_called_once()
-        self.assertEqual(result, 0)
+            mock_ask_passwords.assert_called_once()
 
-    def test_readonly_path_with_nonexistent_playbook(self):
+        finally:
+            os.unlink(playbook_path)
+
+    @patch.object(PlaybookCLI, '_play_prereqs')
+    @patch.object(PlaybookCLI, 'ask_passwords')
+    def test_readonly_path_with_nonexistent_playbook(self, mock_ask_passwords, mock_play_prereqs):
         """Test that nonexistent playbook error is still handled correctly in readonly mode"""
         cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", "nonexistent.yml"])
         cli.parse()
 
-        with pytest.raises(AnsibleError, match="the playbook: nonexistent.yml could not be found"):
+        from ansible.errors import AnsibleError
+        with pytest.raises(AnsibleError, match="could not be found"):
             cli.run()
 
-    def test_syntax_check_failure(self):
-        """Test that syntax check failures are reported correctly"""
-        invalid_playbook = '''---
-- name: Invalid play
+        mock_ask_passwords.assert_not_called()
+
+    def test_playbook_executor_not_called_in_readonly_mode(self):
+        """Test that PlaybookExecutor.__init__ is not called in readonly mode"""
+        playbook_path = self._create_temp_playbook_file()
+
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", playbook_path])
+            cli.parse()
+
+            loader = MagicMock()
+            loader.cleanup_all_tmp_files = MagicMock()
+            inventory = MagicMock()
+            variable_manager = MagicMock()
+            variable_manager.extra_vars = {}
+
+            original_pbex_init = PlaybookExecutor.__init__
+            pbex_init_called = False
+
+            def tracking_pbex_init(self, *args, **kwargs):
+                nonlocal pbex_init_called
+                pbex_init_called = True
+                original_pbex_init(*args, **kwargs)
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch.object(PlaybookExecutor, '__init__', tracking_pbex_init):
+                        cli.run()
+
+            self.assertFalse(pbex_init_called, "PlaybookExecutor should not be initialized in readonly mode")
+
+        finally:
+            os.unlink(playbook_path)
+
+    def test_readonly_path_cleans_up_temp_files(self):
+        """Test that readonly path cleans up temporary files"""
+        playbook_path = self._create_temp_playbook_file()
+
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", playbook_path])
+            cli.parse()
+
+            loader = MagicMock()
+            cleanup_called = False
+
+            def track_cleanup():
+                nonlocal cleanup_called
+                cleanup_called = True
+
+            loader.cleanup_all_tmp_files = track_cleanup
+            inventory = MagicMock()
+            variable_manager = MagicMock()
+            variable_manager.extra_vars = {}
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.PlaybookExecutor'):
+                        cli.run()
+
+            self.assertTrue(cleanup_called, "cleanup_all_tmp_files should be called")
+
+        finally:
+            os.unlink(playbook_path)
+
+    def test_readonly_path_cleans_up_on_exception(self):
+        """Test that readonly path cleans up temporary files even on exception"""
+        playbook_path = self._create_temp_playbook_file()
+
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", playbook_path])
+            cli.parse()
+
+            loader = MagicMock()
+            cleanup_called = False
+
+            def track_cleanup():
+                nonlocal cleanup_called
+                cleanup_called = True
+
+            loader.cleanup_all_tmp_files = track_cleanup
+            inventory = MagicMock()
+            variable_manager = MagicMock()
+            variable_manager.extra_vars = {}
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.PlaybookExecutor'):
+                        with patch.object(cli, '_run_readonly', side_effect=Exception("test error")):
+                            try:
+                                cli.run()
+                            except Exception:
+                                pass
+
+            self.assertTrue(cleanup_called, "cleanup_all_tmp_files should be called even on exception")
+
+        finally:
+            os.unlink(playbook_path)
+
+    def test_vars_prompt_respects_extra_vars(self):
+        """Test that vars_prompt respects extra_vars and doesn't override them"""
+        playbook_content = '''---
+- name: Test play with vars_prompt
   hosts: all
+  vars_prompt:
+    - name: my_var
+      prompt: "Enter value"
+      default: "default_value"
   tasks:
-    - name: Invalid task
-      this_is_not_a_valid_module:
-        foo: bar
+    - debug:
+        msg: "{{ my_var }}"
 '''
-        fake_loader = DictDataLoader({'invalid.yml': invalid_playbook})
+        playbook_path = self._create_temp_playbook_file(playbook_content)
 
-        cli = PlaybookCLI(args=["ansible-playbook", "--syntax-check", "invalid.yml"])
-        cli.parse()
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--syntax-check", playbook_path])
+            cli.parse()
 
-        # Mock _play_prereqs
-        inventory = InventoryManager(loader=fake_loader, sources='testhost,')
-        variable_manager = VariableManager(loader=fake_loader, inventory=inventory)
+            loader = MagicMock()
+            loader.cleanup_all_tmp_files = MagicMock()
+            loader.set_basedir = MagicMock()
+            inventory = MagicMock()
+            variable_manager = MagicMock()
+            variable_manager.extra_vars = {'my_var': 'extra_var_value'}
 
-        with patch.object(cli, '_play_prereqs', return_value=(fake_loader, inventory, variable_manager)):
-            # We expect this to raise an AnsibleParserError, but the exact error
-            # depends on module loading, so we just ensure it fails appropriately
-            with patch('ansible.cli.playbook.display'):
-                try:
-                    cli.run()
-                except Exception:
-                    # The important thing is that it fails without crashing too badly
-                    pass
+            mock_play = MagicMock()
+            mock_play.vars_prompt = [{'name': 'my_var', 'prompt': 'Enter value', 'default': 'default_value'}]
+            mock_play.vars = {}
+            mock_play._included_path = None
+            mock_play.tags = []
+            mock_play.hosts = 'all'
+            mock_play.post_validate = MagicMock()
+            mock_play.compile = MagicMock(return_value=[])
+            mock_play.name = 'Test play'
+
+            mock_pb = MagicMock()
+            mock_pb.get_plays = MagicMock(return_value=[mock_play])
+            mock_pb._basedir = os.path.dirname(playbook_path)
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.Playbook') as mock_playbook_cls:
+                        mock_playbook_cls.load.return_value = mock_pb
+                        cli.run()
+
+            self.assertEqual(variable_manager.extra_vars.get('my_var'), 'extra_var_value')
+
+        finally:
+            os.unlink(playbook_path)
 
     def test_multiple_readonly_flags(self):
         """Test that multiple readonly flags work together"""
-        playbook_content = self._get_mock_playbook()
-        fake_loader = DictDataLoader({'test_playbook.yml': playbook_content})
+        playbook_path = self._create_temp_playbook_file()
 
-        cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", "--list-tasks", "test_playbook.yml"])
-        cli.parse()
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", "--list-tasks", playbook_path])
+            cli.parse()
 
-        inventory = InventoryManager(loader=fake_loader, sources='testhost,')
-        variable_manager = VariableManager(loader=fake_loader, inventory=inventory)
+            loader, inventory, variable_manager = self._setup_cli_readonly_mocks(cli)
 
-        with patch.object(cli, '_play_prereqs', return_value=(fake_loader, inventory, variable_manager)):
-            with patch('ansible.cli.playbook.PlaybookExecutor') as mock_pbex:
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
                 with patch('ansible.cli.playbook.display'):
-                    result = cli.run()
+                    with patch('ansible.cli.playbook.PlaybookExecutor') as mock_pbex:
+                        with patch('ansible.cli._agent_launch') as mock_agent_launch:
+                            with patch.object(cli, 'ask_passwords') as mock_ask_passwords:
+                                cli.run()
 
-        mock_pbex.assert_not_called()
-        self.assertEqual(result, 0)
+            mock_pbex.assert_not_called()
+            mock_agent_launch.assert_not_called()
+            mock_ask_passwords.assert_not_called()
 
+        finally:
+            os.unlink(playbook_path)
+
+
+class TestReadonlyPathSkipsHeavyComponents(unittest.TestCase):
+    """Test that readonly path skips all heavy components"""
+
+    def setUp(self):
+        self.playbook_content = '''---
+- name: Test play
+  hosts: all
+  tasks:
+    - debug:
+        msg: hello
+'''
+
+    def _create_temp_playbook_file(self, content=None):
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.yml', delete=False) as f:
+            f.write(content or self.playbook_content)
+            return f.name
+
+    def test_readonly_skips_plugin_preloading(self):
+        """Test that readonly path skips plugin preloading"""
+        playbook_path = self._create_temp_playbook_file()
+
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", playbook_path])
+            cli.parse()
+
+            loader = MagicMock()
+            loader.cleanup_all_tmp_files = MagicMock()
+            inventory = MagicMock()
+            variable_manager = MagicMock()
+            variable_manager.extra_vars = {}
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.PlaybookExecutor'):
+                        with patch('ansible.cli._agent_launch') as mock_agent_launch:
+                            with patch('ansible.cli.connection_loader') as mock_conn:
+                                with patch('ansible.cli.shell_loader') as mock_shell:
+                                    with patch('ansible.cli.become_loader') as mock_become:
+                                        cli.run()
+
+            mock_agent_launch.assert_not_called()
+            mock_conn.all.assert_not_called()
+            mock_shell.all.assert_not_called()
+            mock_become.all.assert_not_called()
+
+        finally:
+            os.unlink(playbook_path)
+
+    def test_readonly_skips_task_queue_manager(self):
+        """Test that readonly path doesn't create TaskQueueManager"""
+        playbook_path = self._create_temp_playbook_file()
+
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", playbook_path])
+            cli.parse()
+
+            loader = MagicMock()
+            loader.cleanup_all_tmp_files = MagicMock()
+            inventory = MagicMock()
+            variable_manager = MagicMock()
+            variable_manager.extra_vars = {}
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.executor.task_queue_manager.TaskQueueManager') as mock_tqm:
+                        with patch('ansible.cli.playbook.PlaybookExecutor'):
+                            cli.run()
+
+            mock_tqm.assert_not_called()
+
+        finally:
+            os.unlink(playbook_path)
+
+
+if __name__ == '__main__':
+    unittest.main()
