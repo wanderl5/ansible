@@ -126,7 +126,7 @@ class TestPlaybookCLIReadonly(unittest.TestCase):
     @patch.object(PlaybookCLI, '_play_prereqs')
     @patch.object(PlaybookCLI, 'ask_passwords')
     def test_list_hosts_skips_callback_loading(self, mock_ask_passwords, mock_play_prereqs):
-        """Test that --list-hosts skips callback loading"""
+        """Test that --list-hosts skips callback loading via _play_prereqs not being called"""
         playbook_path = self._create_temp_playbook_file()
 
         try:
@@ -286,7 +286,7 @@ class TestPlaybookCLIReadonly(unittest.TestCase):
             os.unlink(playbook_path)
 
     def test_readonly_path_cleans_up_temp_files(self):
-        """Test that readonly path cleans up temporary files"""
+        """Test that readonly path cleans up temporary files on normal exit"""
         playbook_path = self._create_temp_playbook_file()
 
         try:
@@ -315,8 +315,8 @@ class TestPlaybookCLIReadonly(unittest.TestCase):
         finally:
             os.unlink(playbook_path)
 
-    def test_readonly_path_cleans_up_on_exception(self):
-        """Test that readonly path cleans up temporary files even on exception"""
+    def test_readonly_path_cleans_up_when_cli_get_host_list_fails(self):
+        """Test that cleanup happens when CLI.get_host_list raises an exception"""
         playbook_path = self._create_temp_playbook_file()
 
         try:
@@ -336,21 +336,63 @@ class TestPlaybookCLIReadonly(unittest.TestCase):
             variable_manager.extra_vars = {}
 
             with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
-                with patch('ansible.cli.playbook.display'):
-                    with patch('ansible.cli.playbook.PlaybookExecutor'):
-                        with patch.object(cli, '_run_readonly', side_effect=Exception("test error")):
-                            try:
-                                cli.run()
-                            except Exception:
-                                pass
+                with patch('ansible.cli.CLI.get_host_list', side_effect=Exception("inventory error")):
+                    with pytest.raises(Exception, match="inventory error"):
+                        cli.run()
 
-            self.assertTrue(cleanup_called, "cleanup_all_tmp_files should be called even on exception")
+            self.assertTrue(cleanup_called, "cleanup_all_tmp_files should be called when get_host_list fails")
 
         finally:
             os.unlink(playbook_path)
 
-    def test_vars_prompt_respects_extra_vars(self):
-        """Test that vars_prompt respects extra_vars and doesn't override them"""
+    def test_readonly_path_cleans_up_on_playbook_load_exception(self):
+        """Test that cleanup happens when Playbook.load raises an exception during parsing"""
+        playbook_path = self._create_temp_playbook_file()
+
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--list-hosts", playbook_path])
+            cli.parse()
+
+            loader = MagicMock()
+            cleanup_called = False
+
+            def track_cleanup():
+                nonlocal cleanup_called
+                cleanup_called = True
+
+            loader.cleanup_all_tmp_files = track_cleanup
+            inventory = MagicMock()
+            variable_manager = MagicMock()
+            variable_manager.extra_vars = {}
+
+            mock_play = MagicMock()
+            mock_play.vars_prompt = []
+            mock_play.vars = {}
+            mock_play._included_path = None
+            mock_play.tags = []
+            mock_play.hosts = 'all'
+            mock_play.post_validate = MagicMock()
+            mock_play.compile = MagicMock(return_value=[])
+            mock_play.name = 'Test play'
+
+            mock_pb = MagicMock()
+            mock_pb.get_plays = MagicMock(side_effect=Exception("playbook load error"))
+            mock_pb._basedir = os.path.dirname(playbook_path)
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.Playbook') as mock_playbook_cls:
+                        mock_playbook_cls.load.side_effect = Exception("playbook load error")
+                        with pytest.raises(Exception, match="playbook load error"):
+                            cli.run()
+
+            self.assertTrue(cleanup_called, "cleanup_all_tmp_files should be called when Playbook.load fails")
+
+        finally:
+            os.unlink(playbook_path)
+
+    def test_vars_prompt_respects_extra_vars_does_not_overwrite_play_vars(self):
+        """Test that vars_prompt with extra_vars provided does not write default to play.vars"""
         playbook_content = '''---
 - name: Test play with vars_prompt
   hosts: all
@@ -395,7 +437,61 @@ class TestPlaybookCLIReadonly(unittest.TestCase):
                         mock_playbook_cls.load.return_value = mock_pb
                         cli.run()
 
+            self.assertNotIn('my_var', mock_play.vars,
+                           "play.vars should not contain my_var when extra_vars provides it")
             self.assertEqual(variable_manager.extra_vars.get('my_var'), 'extra_var_value')
+
+        finally:
+            os.unlink(playbook_path)
+
+    def test_vars_prompt_without_extra_vars_uses_default(self):
+        """Test that vars_prompt without extra_vars uses default value"""
+        playbook_content = '''---
+- name: Test play with vars_prompt
+  hosts: all
+  vars_prompt:
+    - name: my_var
+      prompt: "Enter value"
+      default: "default_value"
+  tasks:
+    - debug:
+        msg: "{{ my_var }}"
+'''
+        playbook_path = self._create_temp_playbook_file(playbook_content)
+
+        try:
+            cli = PlaybookCLI(args=["ansible-playbook", "--syntax-check", playbook_path])
+            cli.parse()
+
+            loader = MagicMock()
+            loader.cleanup_all_tmp_files = MagicMock()
+            loader.set_basedir = MagicMock()
+            inventory = MagicMock()
+            variable_manager = MagicMock()
+            variable_manager.extra_vars = {}
+
+            mock_play = MagicMock()
+            mock_play.vars_prompt = [{'name': 'my_var', 'prompt': 'Enter value', 'default': 'default_value'}]
+            mock_play.vars = {}
+            mock_play._included_path = None
+            mock_play.tags = []
+            mock_play.hosts = 'all'
+            mock_play.post_validate = MagicMock()
+            mock_play.compile = MagicMock(return_value=[])
+            mock_play.name = 'Test play'
+
+            mock_pb = MagicMock()
+            mock_pb.get_plays = MagicMock(return_value=[mock_play])
+            mock_pb._basedir = os.path.dirname(playbook_path)
+
+            with patch.object(cli, '_play_prereqs_for_readonly', return_value=(loader, inventory, variable_manager)):
+                with patch('ansible.cli.playbook.display'):
+                    with patch('ansible.cli.playbook.Playbook') as mock_playbook_cls:
+                        mock_playbook_cls.load.return_value = mock_pb
+                        cli.run()
+
+            self.assertEqual(mock_play.vars.get('my_var'), 'default_value',
+                           "play.vars should contain my_var with default_value when extra_vars does not provide it")
 
         finally:
             os.unlink(playbook_path)
