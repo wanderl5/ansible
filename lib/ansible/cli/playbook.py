@@ -18,6 +18,7 @@ from ansible.cli.arguments import option_helpers as opt_help
 from ansible.errors import AnsibleError
 from ansible.executor.playbook_executor import PlaybookExecutor
 from ansible.module_utils.common.text.converters import to_bytes
+from ansible.parsing.dataloader import DataLoader
 from ansible.playbook.block import Block
 from ansible.plugins.loader import add_all_plugin_dirs
 from ansible.utils.collection_loader import AnsibleCollectionConfig
@@ -64,6 +65,8 @@ class PlaybookCLI(CLI):
                                  help="one-step-at-a-time: confirm each task before running")
         self.parser.add_argument('--start-at-task', dest='start_at_task',
                                  help="start the playbook at the task matching this name")
+        self.parser.add('--list-hosts', dest='listhosts', action='store_true',
+                        help="list all hosts that would execute a playbook")
         self.parser.add_argument('args', help='Playbook(s)', metavar='playbook', nargs='+')
 
     def post_process_args(self, options):
@@ -89,223 +92,242 @@ class PlaybookCLI(CLI):
 
         super(PlaybookCLI, self).run()
 
-        # Note: slightly wrong, this is written so that implicit localhost
-        # manages passwords
         sshpass = None
         becomepass = None
         passwords = {}
 
-        # initial error check, to make sure all specified playbooks are accessible
-        # before we start running anything through the playbook executor
-        # also prep plugin paths
         b_playbook_dirs = []
         for playbook in context.CLIARGS['args']:
 
-            # resolve if it is collection playbook with FQCN notation, if not, leaves unchanged
             resource = _get_collection_playbook_path(playbook)
             if resource is not None:
                 playbook_collection = resource[2]
             else:
-                # not an FQCN so must be a file
                 if not os.path.exists(playbook):
                     raise AnsibleError("the playbook: %s could not be found" % playbook)
                 if not (os.path.isfile(playbook) or stat.S_ISFIFO(os.stat(playbook).st_mode)):
                     raise AnsibleError("the playbook: %s does not appear to be a file" % playbook)
 
-                # check if playbook is from collection (path can be passed directly)
                 playbook_collection = _get_collection_name_from_path(playbook)
 
-            # don't add collection playbooks to adjacency search path
             if not playbook_collection:
-                # setup dirs to enable loading plugins from all playbooks in case they add callbacks/inventory/etc
                 b_playbook_dir = os.path.dirname(os.path.abspath(to_bytes(playbook, errors='surrogate_or_strict')))
                 add_all_plugin_dirs(b_playbook_dir)
                 b_playbook_dirs.append(b_playbook_dir)
 
         if b_playbook_dirs:
-            # allow collections adjacent to these playbooks
-            # we use list copy to avoid opening up 'adjacency' in the previous loop
             AnsibleCollectionConfig.playbook_paths = b_playbook_dirs
 
-        # don't deal with privilege escalation or passwords when we don't need to
-        if not (context.CLIARGS['listhosts'] or context.CLIARGS['listtasks'] or
-                context.CLIARGS['listtags'] or context.CLIARGS['syntax']):
+        is_readonly = context.CLIARGS['listhosts'] or context.CLIARGS['listtasks'] or \
+                      context.CLIARGS['listtags'] or context.CLIARGS['syntax']
+
+        if not is_readonly:
             (sshpass, becomepass) = self.ask_passwords()
             passwords = {'conn_pass': sshpass, 'become_pass': becomepass}
 
-        # create base objects
-        loader, inventory, variable_manager = self._play_prereqs()
+        if is_readonly:
+            loader, inventory, variable_manager = self._play_prereqs_for_readonly()
+        else:
+            loader, inventory, variable_manager = self._play_prereqs()
 
-        # (which is not returned in list_hosts()) is taken into account for
-        # warning if inventory is empty.  But it can't be taken into account for
-        # checking if limit doesn't match any hosts.  Instead we don't worry about
-        # limit if only implicit localhost was in inventory to start with.
-        #
-        # Fix this when we rewrite inventory by making localhost a real host (and thus show up in list_hosts())
         CLI.get_host_list(inventory, context.CLIARGS['subset'])
 
-        # 检查是否为只读模式，若是则直接处理，跳过 PlaybookExecutor
-        if context.CLIARGS['listhosts'] or context.CLIARGS['listtasks'] or \
-           context.CLIARGS['listtags'] or context.CLIARGS['syntax']:
+        if is_readonly:
             return self._run_readonly(loader, inventory, variable_manager)
 
-        # 否则继续使用正常的执行路径
-        # create the playbook executor, which manages running the plays via a task queue manager
         pbex = PlaybookExecutor(playbooks=context.CLIARGS['args'], inventory=inventory,
                                 variable_manager=variable_manager, loader=loader,
                                 passwords=passwords)
 
         return pbex.run()
 
+    def _play_prereqs_for_readonly(self):
+        """
+        只读模式的轻量级前置准备，跳过SSH agent启动、connection/become/shell插件预加载等
+        """
+        options = context.CLIARGS
+
+        loader = DataLoader()
+
+        basedir = options.get('basedir', False)
+        if basedir:
+            loader.set_basedir(basedir)
+            add_all_plugin_dirs(basedir)
+            AnsibleCollectionConfig.playbook_paths = basedir
+
+        vault_ids = list(options.get('vault_ids', []) or [])
+        default_vault_ids = C.DEFAULT_VAULT_IDENTITY_LIST
+        vault_ids = default_vault_ids + vault_ids
+
+        vault_secrets = CLI.setup_vault_secrets(loader,
+                                                vault_ids=vault_ids,
+                                                vault_password_files=list(options.get('vault_password_files') or []),
+                                                ask_vault_pass=options.get('ask_vault_pass', False),
+                                                auto_prompt=False)
+        loader.set_vault_secrets(vault_secrets)
+
+        inventory = self._get_inventory(options, loader)
+
+        variable_manager = self._get_variable_manager(options, loader, inventory)
+
+        if options.get('flush_cache'):
+            CLI._flush_cache(inventory, variable_manager)
+
+        return loader, inventory, variable_manager
+
+    def _get_inventory(self, options, loader):
+        """Create inventory manager for readonly mode"""
+        from ansible.inventory.manager import InventoryManager
+        return InventoryManager(loader=loader, sources=options.get('inventory') or [], cache=(not options.get('flush_cache')))
+
+    def _get_variable_manager(self, options, loader, inventory):
+        """Create variable manager for readonly mode"""
+        from ansible.vars.manager import VariableManager
+        return VariableManager(loader=loader, inventory=inventory, version_info=CLI.version_info(gitinfo=False))
+
     def _run_readonly(self, loader, inventory, variable_manager):
         """
-        只读模式的轻量处理路径，直接完成解析和显示，跳过 PlaybookExecutor
+        只读模式的轻量处理路径，直接完成解析和显示，跳过PlaybookExecutor
         """
         from ansible.playbook import Playbook
         from ansible._internal._templating._engine import TemplateEngine
-        from ansible.module_utils.parsing.convert_bool import boolean
         from ansible.utils.collection_loader import AnsibleCollectionConfig
         from ansible.utils.collection_loader._collection_finder import _get_collection_name_from_path, _get_collection_playbook_path
 
         entrylist = []
 
-        for playbook_path in context.CLIARGS['args']:
+        try:
+            for playbook_path in context.CLIARGS['args']:
 
-            # deal with FQCN
-            resource = _get_collection_playbook_path(playbook_path)
-            if resource is not None:
-                pb_path = resource[1]
-                playbook_collection = resource[2]
-            else:
-                pb_path = playbook_path
-                # not fqcn, but might still be collection playbook
-                playbook_collection = _get_collection_name_from_path(playbook_path)
-
-            if playbook_collection:
-                display.v("running playbook inside collection {0}".format(playbook_collection))
-                AnsibleCollectionConfig.default_collection = playbook_collection
-            else:
-                AnsibleCollectionConfig.default_collection = None
-
-            pb = Playbook.load(pb_path, variable_manager=variable_manager, loader=loader)
-
-            entry = {'playbook': pb_path}
-            entry['plays'] = []
-
-            plays = pb.get_plays()
-            display.vv(u'%d plays in %s' % (len(plays), pb_path))
-
-            for play in plays:
-                if play._included_path is not None:
-                    loader.set_basedir(play._included_path)
+                resource = _get_collection_playbook_path(playbook_path)
+                if resource is not None:
+                    pb_path = resource[1]
+                    playbook_collection = resource[2]
                 else:
-                    loader.set_basedir(pb._basedir)
+                    pb_path = playbook_path
+                    playbook_collection = _get_collection_name_from_path(playbook_path)
 
-                # clear any filters which may have been applied to the inventory
-                inventory.remove_restriction()
+                if playbook_collection:
+                    display.v("running playbook inside collection {0}".format(playbook_collection))
+                    AnsibleCollectionConfig.default_collection = playbook_collection
+                else:
+                    AnsibleCollectionConfig.default_collection = None
 
-                # Allow variables to be used in vars_prompt fields.
-                all_vars = variable_manager.get_vars(play=play)
-                templar = TemplateEngine(loader=loader, variables=all_vars)
-                setattr(play, 'vars_prompt', templar.template(play.vars_prompt))
+                pb = Playbook.load(pb_path, variable_manager=variable_manager, loader=loader)
 
-                # FIXME: this should be a play 'sub object' like loop_control
-                if play.vars_prompt:
-                    for var in play.vars_prompt:
-                        vname = var['name']
-                        default = var.get("default", None)
-                        play.vars[vname] = default
+                entry = {'playbook': pb_path}
+                entry['plays'] = []
 
-                # Post validate so any play level variables are templated
-                all_vars = variable_manager.get_vars(play=play)
-                templar = TemplateEngine(loader=loader, variables=all_vars)
-                play.post_validate(templar)
+                plays = pb.get_plays()
+                display.vv(u'%d plays in %s' % (len(plays), pb_path))
 
-                if context.CLIARGS['syntax']:
-                    continue
-
-                # we are just doing a listing
-                entry['plays'].append(play)
-
-            if entry:
-                entrylist.append(entry)
-
-        # 显示结果（复用原有的显示逻辑）
-        if isinstance(entrylist, list):
-            for p in entrylist:
-
-                display.display('\nplaybook: %s' % p['playbook'])
-                for idx, play in enumerate(p['plays']):
+                for play in plays:
                     if play._included_path is not None:
                         loader.set_basedir(play._included_path)
                     else:
-                        pb_dir = os.path.realpath(os.path.dirname(p['playbook']))
-                        loader.set_basedir(pb_dir)
+                        loader.set_basedir(pb._basedir)
 
-                    # show host list if we were able to template into a list
-                    try:
-                        host_list = ','.join(play.hosts)
-                    except TypeError:
-                        host_list = ''
+                    inventory.remove_restriction()
 
-                    msg = "\n  play #%d (%s): %s" % (idx + 1, host_list, play.name)
-                    mytags = set(play.tags)
-                    msg += '\tTAGS: [%s]' % (','.join(mytags))
+                    all_vars = variable_manager.get_vars(play=play)
+                    templar = TemplateEngine(loader=loader, variables=all_vars)
+                    setattr(play, 'vars_prompt', templar.template(play.vars_prompt))
 
-                    if context.CLIARGS['listhosts']:
-                        playhosts = set(inventory.get_hosts(play.hosts))
-                        msg += "\n    pattern: %s\n    hosts (%d):" % (play.hosts, len(playhosts))
-                        for host in playhosts:
-                            msg += "\n      %s" % host
+                    if play.vars_prompt:
+                        for var in play.vars_prompt:
+                            vname = var['name']
+                            default = var.get("default", None)
+                            if vname not in variable_manager.extra_vars:
+                                play.vars[vname] = default
 
-                    display.display(msg)
+                    all_vars = variable_manager.get_vars(play=play)
+                    templar = TemplateEngine(loader=loader, variables=all_vars)
+                    play.post_validate(templar)
 
-                    all_tags = set()
-                    if context.CLIARGS['listtags'] or context.CLIARGS['listtasks']:
-                        taskmsg = ''
-                        if context.CLIARGS['listtasks']:
-                            taskmsg = '    tasks:\n'
+                    if context.CLIARGS['syntax']:
+                        continue
 
-                        def _process_block(b):
+                    entry['plays'].append(play)
+
+                if entry:
+                    entrylist.append(entry)
+
+            if isinstance(entrylist, list):
+                for p in entrylist:
+
+                    display.display('\nplaybook: %s' % p['playbook'])
+                    for idx, play in enumerate(p['plays']):
+                        if play._included_path is not None:
+                            loader.set_basedir(play._included_path)
+                        else:
+                            pb_dir = os.path.realpath(os.path.dirname(p['playbook']))
+                            loader.set_basedir(pb_dir)
+
+                        try:
+                            host_list = ','.join(play.hosts)
+                        except TypeError:
+                            host_list = ''
+
+                        msg = "\n  play #%d (%s): %s" % (idx + 1, host_list, play.name)
+                        mytags = set(play.tags)
+                        msg += '\tTAGS: [%s]' % (','.join(mytags))
+
+                        if context.CLIARGS['listhosts']:
+                            playhosts = set(inventory.get_hosts(play.hosts))
+                            msg += "\n    pattern: %s\n    hosts (%d):" % (play.hosts, len(playhosts))
+                            for host in playhosts:
+                                msg += "\n      %s" % host
+
+                        display.display(msg)
+
+                        all_tags = set()
+                        if context.CLIARGS['listtags'] or context.CLIARGS['listtasks']:
                             taskmsg = ''
-                            for task in b.block:
-                                if isinstance(task, Block):
-                                    taskmsg += _process_block(task)
-                                else:
-                                    if task.action in C._ACTION_META and task.implicit:
-                                        continue
+                            if context.CLIARGS['listtasks']:
+                                taskmsg = '    tasks:\n'
 
-                                    all_tags.update(task.tags)
-                                    if context.CLIARGS['listtasks']:
-                                        cur_tags = list(mytags.union(set(task.tags)))
-                                        cur_tags.sort()
-                                        if task.name:
-                                            taskmsg += "      %s" % task.get_name()
-                                        else:
-                                            taskmsg += "      %s" % task.action
-                                        taskmsg += "\tTAGS: [%s]\n" % ', '.join(cur_tags)
+                            def _process_block(b):
+                                taskmsg = ''
+                                for task in b.block:
+                                    if isinstance(task, Block):
+                                        taskmsg += _process_block(task)
+                                    else:
+                                        if task.action in C._ACTION_META and task.implicit:
+                                            continue
 
-                            return taskmsg
+                                        all_tags.update(task.tags)
+                                        if context.CLIARGS['listtasks']:
+                                            cur_tags = list(mytags.union(set(task.tags)))
+                                            cur_tags.sort()
+                                            if task.name:
+                                                taskmsg += "      %s" % task.get_name()
+                                            else:
+                                                taskmsg += "      %s" % task.action
+                                            taskmsg += "\tTAGS: [%s]\n" % ', '.join(cur_tags)
 
-                        all_vars = variable_manager.get_vars(play=play)
-                        for block in play.compile():
-                            block = block.filter_tagged_tasks(all_vars)
-                            if not block.has_tasks():
-                                continue
-                            taskmsg += _process_block(block)
+                                return taskmsg
 
-                        if context.CLIARGS['listtags']:
-                            cur_tags = list(mytags.union(all_tags))
-                            cur_tags.sort()
-                            taskmsg += "      TASK TAGS: [%s]\n" % ', '.join(cur_tags)
+                            all_vars = variable_manager.get_vars(play=play)
+                            for block in play.compile():
+                                block = block.filter_tagged_tasks(all_vars)
+                                if not block.has_tasks():
+                                    continue
+                                taskmsg += _process_block(block)
 
-                        display.display(taskmsg)
+                            if context.CLIARGS['listtags']:
+                                cur_tags = list(mytags.union(all_tags))
+                                cur_tags.sort()
+                                taskmsg += "      TASK TAGS: [%s]\n" % ', '.join(cur_tags)
 
-        if context.CLIARGS['syntax']:
-            display.display("No issues encountered")
+                            display.display(taskmsg)
+
+            if context.CLIARGS['syntax']:
+                display.display("No issues encountered")
+                return 0
+
             return 0
-
-        return 0
+        finally:
+            loader.cleanup_all_tmp_files()
 
 
 def main(args=None):
