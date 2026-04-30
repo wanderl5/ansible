@@ -251,10 +251,16 @@ class PlayContext(Base):
                 # if delegation task ONLY use delegated host vars, avoid delegated FOR host vars
                 if task.delegate_to is not None:
                     if isinstance(delegated_vars, dict) and variable_name in delegated_vars:
-                        setattr(new_info, attr, delegated_vars[variable_name])
+                        raw_value = delegated_vars[variable_name]
+                        if isinstance(raw_value, str) and templar is not None:
+                            raw_value = templar.template(raw_value)
+                        setattr(new_info, attr, raw_value)
                         attrs_considered.append(attr)
                 elif variable_name in variables:
-                    setattr(new_info, attr, variables[variable_name])
+                    raw_value = variables[variable_name]
+                    if isinstance(raw_value, str) and templar is not None:
+                        raw_value = templar.template(raw_value)
+                    setattr(new_info, attr, raw_value)
                     attrs_considered.append(attr)
                 # no else, as no other vars should be considered
 
