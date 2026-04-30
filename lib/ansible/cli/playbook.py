@@ -144,15 +144,95 @@ class PlaybookCLI(CLI):
         # Fix this when we rewrite inventory by making localhost a real host (and thus show up in list_hosts())
         CLI.get_host_list(inventory, context.CLIARGS['subset'])
 
+        # 检查是否为只读模式，若是则直接处理，跳过 PlaybookExecutor
+        if context.CLIARGS['listhosts'] or context.CLIARGS['listtasks'] or \
+           context.CLIARGS['listtags'] or context.CLIARGS['syntax']:
+            return self._run_readonly(loader, inventory, variable_manager)
+
+        # 否则继续使用正常的执行路径
         # create the playbook executor, which manages running the plays via a task queue manager
         pbex = PlaybookExecutor(playbooks=context.CLIARGS['args'], inventory=inventory,
                                 variable_manager=variable_manager, loader=loader,
                                 passwords=passwords)
 
-        results = pbex.run()
+        return pbex.run()
 
-        if isinstance(results, list):
-            for p in results:
+    def _run_readonly(self, loader, inventory, variable_manager):
+        """
+        只读模式的轻量处理路径，直接完成解析和显示，跳过 PlaybookExecutor
+        """
+        from ansible.playbook import Playbook
+        from ansible._internal._templating._engine import TemplateEngine
+        from ansible.module_utils.parsing.convert_bool import boolean
+        from ansible.utils.collection_loader import AnsibleCollectionConfig
+        from ansible.utils.collection_loader._collection_finder import _get_collection_name_from_path, _get_collection_playbook_path
+
+        entrylist = []
+
+        for playbook_path in context.CLIARGS['args']:
+
+            # deal with FQCN
+            resource = _get_collection_playbook_path(playbook_path)
+            if resource is not None:
+                pb_path = resource[1]
+                playbook_collection = resource[2]
+            else:
+                pb_path = playbook_path
+                # not fqcn, but might still be collection playbook
+                playbook_collection = _get_collection_name_from_path(playbook_path)
+
+            if playbook_collection:
+                display.v("running playbook inside collection {0}".format(playbook_collection))
+                AnsibleCollectionConfig.default_collection = playbook_collection
+            else:
+                AnsibleCollectionConfig.default_collection = None
+
+            pb = Playbook.load(pb_path, variable_manager=variable_manager, loader=loader)
+
+            entry = {'playbook': pb_path}
+            entry['plays'] = []
+
+            plays = pb.get_plays()
+            display.vv(u'%d plays in %s' % (len(plays), pb_path))
+
+            for play in plays:
+                if play._included_path is not None:
+                    loader.set_basedir(play._included_path)
+                else:
+                    loader.set_basedir(pb._basedir)
+
+                # clear any filters which may have been applied to the inventory
+                inventory.remove_restriction()
+
+                # Allow variables to be used in vars_prompt fields.
+                all_vars = variable_manager.get_vars(play=play)
+                templar = TemplateEngine(loader=loader, variables=all_vars)
+                setattr(play, 'vars_prompt', templar.template(play.vars_prompt))
+
+                # FIXME: this should be a play 'sub object' like loop_control
+                if play.vars_prompt:
+                    for var in play.vars_prompt:
+                        vname = var['name']
+                        default = var.get("default", None)
+                        play.vars[vname] = default
+
+                # Post validate so any play level variables are templated
+                all_vars = variable_manager.get_vars(play=play)
+                templar = TemplateEngine(loader=loader, variables=all_vars)
+                play.post_validate(templar)
+
+                if context.CLIARGS['syntax']:
+                    continue
+
+                # we are just doing a listing
+                entry['plays'].append(play)
+
+            if entry:
+                entrylist.append(entry)
+
+        # 显示结果（复用原有的显示逻辑）
+        if isinstance(entrylist, list):
+            for p in entrylist:
 
                 display.display('\nplaybook: %s' % p['playbook'])
                 for idx, play in enumerate(p['plays']):
@@ -221,9 +301,11 @@ class PlaybookCLI(CLI):
 
                         display.display(taskmsg)
 
+        if context.CLIARGS['syntax']:
+            display.display("No issues encountered")
             return 0
-        else:
-            return results
+
+        return 0
 
 
 def main(args=None):
