@@ -1,0 +1,7 @@
+delegated_host_isolated_var ansible_host=127.0.0.1 ansible_connection="{{ delegated_only_var }}" ansible_remote_tmp=/tmp/ansible
+
+[isolated_var_group]
+delegated_host_isolated_var
+
+[isolated_var_group:vars]
+delegated_only_var=local
