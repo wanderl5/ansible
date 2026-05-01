@@ -201,10 +201,22 @@ class PlayContext(Base):
             # the host name in the delegated variable dictionary here
             delegated_vars = variables.get('ansible_delegated_vars', dict()).get(task.delegate_to, dict())
 
+            # Create a delegated templar with delegated host vars as the primary scope
+            # This ensures template variables are resolved from the delegated host's perspective
+            delegated_templar = templar
+            if templar is not None and delegated_vars:
+                # Extend templar with delegated_vars to prioritize them in resolution
+                delegated_templar = templar.extend(variables=delegated_vars)
+
+            # Determine delegated transport with templating support
             delegated_transport = C.DEFAULT_TRANSPORT
             for transport_var in C.MAGIC_VARIABLE_MAPPING.get('connection'):
                 if transport_var in delegated_vars:
-                    delegated_transport = delegated_vars[transport_var]
+                    raw_conn_type = delegated_vars[transport_var]
+                    if isinstance(raw_conn_type, str) and delegated_templar is not None:
+                        delegated_transport = delegated_templar.template(raw_conn_type)
+                    else:
+                        delegated_transport = raw_conn_type
                     break
 
             # make sure this delegated_to host has something set for its remote
@@ -237,6 +249,7 @@ class PlayContext(Base):
                 delegated_vars['ansible_user'] = task.remote_user or self.remote_user
         else:
             delegated_vars = dict()
+            delegated_templar = templar
 
             # setup shell
             for exe_var in C.MAGIC_VARIABLE_MAPPING.get('executable'):
@@ -252,8 +265,8 @@ class PlayContext(Base):
                 if task.delegate_to is not None:
                     if isinstance(delegated_vars, dict) and variable_name in delegated_vars:
                         raw_value = delegated_vars[variable_name]
-                        if isinstance(raw_value, str) and templar is not None:
-                            raw_value = templar.template(raw_value)
+                        if isinstance(raw_value, str) and delegated_templar is not None:
+                            raw_value = delegated_templar.template(raw_value)
                         setattr(new_info, attr, raw_value)
                         attrs_considered.append(attr)
                 elif variable_name in variables:

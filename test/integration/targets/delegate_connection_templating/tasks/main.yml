@@ -1,51 +1,65 @@
 ---
-- name: Test delegated connection with templated variable
+- name: Test delegated connection with templated variable from play vars
   hosts: localhost
   gather_facts: no
   vars:
     my_connection_type: local
     delegate_host: localhost
   tasks:
-    - name: Add delegated host with templated connection
+    - name: Add delegated host with templated connection from play vars
       add_host:
-        name: delegated_host
+        name: delegated_host_play_vars
         ansible_connection: "{{ my_connection_type }}"
         ansible_host: "{{ delegate_host }}"
+        ansible_remote_tmp: /tmp/ansible
 
-    - name: Test delegated task with templated connection variable
+    - name: Test delegated task with templated connection from play vars
       debug:
-        msg: "Delegated task with templated connection works!"
-      delegate_to: delegated_host
-      register: result
+        msg: "Delegated task with templated connection from play vars works!"
+      delegate_to: delegated_host_play_vars
+      register: result_play_vars
 
-    - name: Assert the task ran successfully
+    - name: Assert play vars test succeeded
       assert:
         that:
-          - result is success
+          - result_play_vars is success
 
 - name: Test delegated connection with inline template variable
   hosts: localhost
   gather_facts: no
-  vars:
-    ansible_remote_tmp: /tmp/ansible
   tasks:
-    - name: Add host with connection as template variable
+    - name: Add host with connection as inline template
       add_host:
-        name: test_host
+        name: delegated_host_inline
         ansible_connection: "{{ 'local' }}"
         ansible_host: 127.0.0.1
         ansible_remote_tmp: /tmp/ansible
 
-    - name: Run task on delegated host with templated connection
+    - name: Run task on delegated host with inline templated connection
       command: echo "Success"
-      delegate_to: test_host
-      register: cmd_result
+      delegate_to: delegated_host_inline
+      register: cmd_result_inline
 
-    - name: Verify command output
+    - name: Verify inline template command output
       assert:
         that:
-          - cmd_result.stdout == "Success"
-          - cmd_result is success
+          - cmd_result_inline.stdout == "Success"
+          - cmd_result_inline is success
+
+- name: Test delegated connection with variable only in delegated host vars
+  hosts: localhost
+  gather_facts: no
+  tasks:
+    - name: Test delegated task where template var only exists in delegated host
+      debug:
+        msg: "Delegated task with var only in delegated host works!"
+      delegate_to: delegated_host_isolated_var
+      register: result_isolated_var
+
+    - name: Assert isolated var test succeeded
+      assert:
+        that:
+          - result_isolated_var is success
 
 - name: Test multiple templated connection variables
   hosts: localhost
