@@ -736,9 +736,11 @@ class ConfigManager:
         if not _tags.Origin.is_tagged_on(value):
             value = _tags.Origin(description=f'<Config {origin}>').tag(value)
 
-        # When COLLECTIONS_PATHS is updated via variables during playbook execution,
-        # we need to clear the collection finder and plugin loader caches to pick up the new paths
-        if config == 'COLLECTIONS_PATHS' and origin.startswith('var:'):
+        # When COLLECTIONS_PATHS is explicitly set (not using default value) during playbook execution,
+        # we need to clear the collection finder and plugin loader caches to pick up the new paths.
+        # This handles cases where COLLECTIONS_PATHS is set via variables (var:), keywords (keyword:),
+        # CLI args (cli:), environment (env:), config file, or direct parameter.
+        if config == 'COLLECTIONS_PATHS' and origin != 'default':
             try:
                 from ansible.utils.collection_loader import AnsibleCollectionConfig
                 AnsibleCollectionConfig.collection_paths = value

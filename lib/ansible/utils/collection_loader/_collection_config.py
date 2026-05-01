@@ -81,23 +81,26 @@ class _AnsibleCollectionConfig(type):
     def clear_caches(cls):
         """
         Clear all collection and plugin caches.
-        
+
         This can be called to force a full reload of all collection and plugin discovery.
         """
         cls._require_finder()
-        
-        # Clear collection finder caches
-        cls._collection_finder._n_cached_collection_paths = None
-        cls._collection_finder._n_cached_collection_qualified_paths = None
-        
-        # Clear sys.path_importer_cache
-        import sys
-        sys.path_importer_cache.clear()
-        
-        # Clear all plugin loader caches
+
+        # Clear all plugin loader caches FIRST, before clearing finder caches.
+        # This is important because some plugin loaders may access collection_paths
+        # during their initialization or cache clearing, which would re-populate
+        # the finder cache if we cleared it first.
         from ansible.plugins.loader import get_all_plugin_loaders
         for name, loader in get_all_plugin_loaders():
             loader._clear_caches()
+
+        # NOW clear collection finder caches (after plugin loaders, in case they re-populated)
+        cls._collection_finder._n_cached_collection_paths = None
+        cls._collection_finder._n_cached_collection_qualified_paths = None
+
+        # Clear sys.path_importer_cache
+        import sys
+        sys.path_importer_cache.clear()
 
     @property
     def _internal_collections(cls):

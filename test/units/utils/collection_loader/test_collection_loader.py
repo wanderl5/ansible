@@ -1059,7 +1059,56 @@ def test_dynamic_collection_path_update():
     # Use the collections subdirectory which contains ansible_collections
     playbook_path_fixture = os.path.join(os.path.dirname(__file__), 'fixtures', 'playbook_path', 'collections')
     AnsibleCollectionConfig.collection_paths = [initial_path, playbook_path_fixture]
-    
+
     # Now we should be able to import the previously inaccessible collection
     import ansible_collections.ansible.playbook_adj_other
     import ansible_collections.freshns.playbook_adj_other
+
+
+def test_collections_paths_config_var_update_triggers_cache_clear():
+    """
+    Test that when COLLECTIONS_PATHS is updated via ConfigManager.get_config_value
+    with direct parameter (which sets origin to 'Direct'), the collection finder
+    and plugin loader caches are automatically cleared.
+
+    This tests the integration between ConfigManager and AnsibleCollectionConfig,
+    verifying that the fix in manager.py correctly triggers the cache clearing
+    when COLLECTIONS_PATHS origin is not 'default'.
+    """
+    from ansible import constants as C
+    from ansible.config.manager import ConfigManager
+
+    f = get_default_finder()
+    reset_collections_loader_state(f)
+
+    # Access collection_paths to prime and cache the finder caches
+    _ = f._n_collection_paths
+    assert f._n_cached_collection_paths is not None
+
+    # Get the original configured paths from finder
+    original_configured_paths = f._n_configured_paths.copy()
+
+    # Now simulate what happens when ConfigManager.get_config_value is called
+    # with COLLECTIONS_PATHS overridden via direct parameter.
+    # Using direct parameter sets origin to 'Direct', which triggers our cache clear.
+    new_path = os.path.join(os.path.dirname(__file__), 'fixtures', 'playbook_path', 'collections')
+
+    # Use ConfigManager to get COLLECTIONS_PATHS with direct override
+    # This should trigger the cache clear in get_config_value_and_origin
+    # when it detects origin is not 'default'
+    updated_paths = C.config.get_config_value(
+        'COLLECTIONS_PATHS',
+        direct={'COLLECTIONS_PATHS': new_path}
+    )
+
+    # After the above call, the collection_paths setter should have been invoked,
+    # which clears the finder and plugin loader caches
+    assert f._n_cached_collection_paths is None, \
+        "Finder cache should be None after COLLECTIONS_PATHS direct update"
+
+    # Verify the configured paths were updated on the finder
+    # The new path should be in the configured paths (normalized to parent dir)
+    assert any(
+        new_path.endswith(p) or p.endswith(new_path) or 'playbook_path' in p
+        for p in f._n_configured_paths
+    ), f"Expected new path to be in configured paths, got: {f._n_configured_paths}"
