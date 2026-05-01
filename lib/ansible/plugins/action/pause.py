@@ -19,6 +19,7 @@ from __future__ import annotations
 import datetime
 import time
 
+from ansible import _internal
 from ansible.errors import AnsibleError, AnsiblePromptInterrupt, AnsiblePromptNoninteractive
 from ansible.module_utils.common.text.converters import to_text
 from ansible.plugins.action import ActionBase
@@ -32,7 +33,7 @@ class ActionModule(ActionBase):
 
     BYPASS_HOST_LOOP = True
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         """ run the pause action module """
         if task_vars is None:
             task_vars = dict()

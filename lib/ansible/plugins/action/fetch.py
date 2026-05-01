@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import base64
+from ansible import _internal
 from ansible.errors import AnsibleConnectionFailure, AnsibleError, AnsibleActionFail, AnsibleActionSkip
 from ansible.module_utils.common.text.converters import to_bytes, to_text
 from ansible.module_utils.parsing.convert_bool import boolean
@@ -31,7 +32,7 @@ display = Display()
 
 class ActionModule(ActionBase):
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         """ handler for fetch operations """
         if task_vars is None:
             task_vars = dict()

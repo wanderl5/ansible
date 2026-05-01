@@ -24,6 +24,7 @@ import os.path
 import re
 import tempfile
 
+from ansible import _internal
 from ansible import constants as C
 from ansible.errors import AnsibleActionFail
 from ansible.module_utils.common.text.converters import to_text
@@ -79,7 +80,7 @@ class ActionModule(ActionBase):
         tmp.close()
         return temp_path
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
 
         self._supports_check_mode = True
 

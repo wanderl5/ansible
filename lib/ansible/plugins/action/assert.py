@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import typing as t
 
+from ansible import _internal
 from ansible._internal._templating import _jinja_bits
 from ansible.errors import AnsibleTemplateError
 from ansible.module_utils.common.validation import _check_type_list_strict
@@ -52,7 +53,7 @@ class ActionModule(ActionBase):
 
         return value
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         if task_vars is None:
             task_vars = dict()
 

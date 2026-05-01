@@ -106,12 +106,14 @@ class TestActionBase(unittest.TestCase):
         mock_task.async_val = None
         action_base = DerivedActionBase(mock_task, mock_connection, play_context, None, None, None)
         results = action_base.run()
-        self.assertEqual(results, {})
+        self.assertTrue(hasattr(results, 'result_data'))
+        self.assertEqual(results.result_data, {})
 
         mock_task.async_val = 0
         action_base = DerivedActionBase(mock_task, mock_connection, play_context, None, None, None)
         results = action_base.run()
-        self.assertEqual(results, {})
+        self.assertTrue(hasattr(results, 'result_data'))
+        self.assertEqual(results.result_data, {})
 
     @pytest.mark.usefixtures('collection_loader')
     def test_action_base__configure_module(self):
@@ -775,3 +777,117 @@ class TestActionBaseParseReturnedData(unittest.TestCase):
         res = action_base._parse_returned_data(returned_data, 'legacy')
         self.assertTrue(res.ansible_facts)
         self.assertIn('ansible_blip', res.ansible_facts)
+
+
+class TestUnifiedTaskResultCompatibility(unittest.TestCase):
+    """Test UnifiedTaskResult's dictionary compatibility methods."""
+
+    def test_getitem_and_setitem(self):
+        """Test __getitem__ and __setitem__ methods."""
+        from ansible._internal._task import UnifiedTaskResult
+        
+        utr = UnifiedTaskResult(is_module=False)
+        utr['changed'] = True
+        self.assertEqual(utr['changed'], True)
+        self.assertTrue(utr.changed)
+        
+        utr['rc'] = 0
+        self.assertEqual(utr['rc'], 0)
+        self.assertEqual(utr.rc, 0)
+        
+        utr['custom_field'] = 'custom_value'
+        self.assertEqual(utr['custom_field'], 'custom_value')
+        self.assertEqual(utr.result_data['custom_field'], 'custom_value')
+
+    def test_update_method(self):
+        """Test update method."""
+        from ansible._internal._task import UnifiedTaskResult
+        
+        utr = UnifiedTaskResult(is_module=False)
+        utr.update({
+            'changed': True,
+            'rc': 0,
+            'msg': 'Updated successfully',
+            'custom_key': 'custom_value'
+        })
+        
+        self.assertTrue(utr['changed'])
+        self.assertEqual(utr['rc'], 0)
+        self.assertEqual(utr['msg'], 'Updated successfully')
+        self.assertEqual(utr['custom_key'], 'custom_value')
+
+    def test_contains_method(self):
+        """Test __contains__ method."""
+        from ansible._internal._task import UnifiedTaskResult
+        
+        utr = UnifiedTaskResult(is_module=False)
+        utr['changed'] = True
+        utr['custom_field'] = 'custom_value'
+        
+        self.assertIn('changed', utr)
+        self.assertIn('custom_field', utr)
+        self.assertNotIn('nonexistent_field', utr)
+
+    def test_get_method(self):
+        """Test get method."""
+        from ansible._internal._task import UnifiedTaskResult
+        
+        utr = UnifiedTaskResult(is_module=False)
+        utr['changed'] = True
+        
+        self.assertEqual(utr.get('changed'), True)
+        self.assertEqual(utr.get('nonexistent_field', 'default'), 'default')
+        self.assertIsNone(utr.get('nonexistent_field'))
+
+
+class TestActionPluginReturnType(unittest.TestCase):
+    """Test that action plugins return UnifiedTaskResult."""
+
+    def test_action_base_returns_unified_task_result(self):
+        """Test ActionBase.run() returns UnifiedTaskResult."""
+        from ansible.plugins.action import ActionBase
+        
+        class TestAction(ActionBase):
+            def run(self, tmp=None, task_vars=None):
+                return super(TestAction, self).run(tmp, task_vars)
+        
+        fake_loader = DictDataLoader({})
+        mock_task = MagicMock()
+        mock_task.action = "test"
+        mock_task.args = {}
+        mock_connection = MagicMock()
+        play_context = PlayContext()
+        
+        action = TestAction(mock_task, mock_connection, play_context, fake_loader, None, None)
+        result = action.run()
+        
+        from ansible._internal._task import UnifiedTaskResult
+        self.assertIsInstance(result, UnifiedTaskResult)
+
+    def test_action_plugin_dict_operations(self):
+        """Test that action plugins can still do dictionary operations on result."""
+        from ansible.plugins.action import ActionBase
+        
+        class TestAction(ActionBase):
+            def run(self, tmp=None, task_vars=None):
+                result = super(TestAction, self).run(tmp, task_vars)
+                result['changed'] = True
+                result['msg'] = 'Test message'
+                result.update({'rc': 0, 'custom': 'value'})
+                return result
+        
+        fake_loader = DictDataLoader({})
+        mock_task = MagicMock()
+        mock_task.action = "test"
+        mock_task.args = {}
+        mock_connection = MagicMock()
+        play_context = PlayContext()
+        
+        action = TestAction(mock_task, mock_connection, play_context, fake_loader, None, None)
+        result = action.run()
+        
+        self.assertTrue(result['changed'])
+        self.assertEqual(result['msg'], 'Test message')
+        self.assertEqual(result['rc'], 0)
+        self.assertEqual(result['custom'], 'value')
+

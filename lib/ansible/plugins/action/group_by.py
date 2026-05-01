@@ -16,6 +16,7 @@
 # along with Ansible.  If not, see <http://www.gnu.org/licenses/>.
 from __future__ import annotations
 
+from ansible import _internal
 from ansible.plugins.action import ActionBase
 
 
@@ -27,7 +28,7 @@ class ActionModule(ActionBase):
     _VALID_ARGS = frozenset(('key', 'parents'))
     _requires_connection = False
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         if task_vars is None:
             task_vars = dict()
 
