@@ -534,9 +534,8 @@ class TaskExecutor:
                 with _task_timeout.TaskTimeoutError.alarm_timeout(self._task.timeout):
                     try:
                         task_ctx.pending_changes = _task.PendingChanges()
-
-                        with UnifiedTaskResult.create_and_record(self._handler.run(task_vars=task_ctx.task_vars)) as utr:
-                            utr.pending_changes = task_ctx.pending_changes
+                        utr = self._handler.run(task_vars=task_ctx.task_vars)
+                        utr.pending_changes = task_ctx.pending_changes
                     finally:
                         task_ctx.pending_changes = None
 
@@ -702,8 +701,7 @@ class TaskExecutor:
             time.sleep(self._task.poll)
 
             try:
-                with UnifiedTaskResult.create_and_record(async_handler.run(task_vars=task_vars)) as async_utr:
-                    pass
+                async_utr = async_handler.run(task_vars=task_vars)
                 # We do not bail out of the loop in cases where the failure
                 # is associated with a parsing error. The async_runner can
                 # have issues which result in a half-written/unparsable result

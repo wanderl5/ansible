@@ -110,7 +110,7 @@ class ActionBase(ABC, _AnsiblePluginInfoMixin):
         self._display = display
 
     @abstractmethod
-    def run(self, tmp: str | None = None, task_vars: dict[str, t.Any] | None = None) -> dict[str, t.Any]:
+    def run(self, tmp: str | None = None, task_vars: dict[str, t.Any] | None = None) -> _task.UnifiedTaskResult:
         """ Action Plugins should implement this method to perform their
         tasks.  Everything else in this base class is a helper method for the
         action plugin to do that.
@@ -120,14 +120,12 @@ class ActionBase(ABC, _AnsiblePluginInfoMixin):
             self._connection._shell.tmpdir rather than this parameter.
         :kwarg task_vars: The variables (host vars, group vars, config vars,
             etc) associated with this task.
-        :returns: dictionary of results from the module
+        :returns: UnifiedTaskResult of results from the module
 
         Implementers of action modules may find the following variables especially useful:
 
         * Module parameters.  These are stored in self._task.args
         """
-        # does not default to {'changed': False, 'failed': False}, as it used to break async
-        result: dict[str, t.Any] = {}
 
         if tmp is not None:
             display.warning('ActionModule.run() no longer honors the tmp parameter. Action'
@@ -150,7 +148,8 @@ class ActionBase(ABC, _AnsiblePluginInfoMixin):
         if self._connection._shell.tmpdir is None and self._early_needs_tmp_path():
             self._make_tmp_path()
 
-        return result
+        with _task.UnifiedTaskResult.create_and_record() as utr:
+            return utr
 
     def validate_argument_spec(self, argument_spec=None,
                                mutually_exclusive=None,

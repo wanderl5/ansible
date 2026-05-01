@@ -16,6 +16,7 @@
 # along with Ansible.  If not, see <http://www.gnu.org/licenses/>.
 from __future__ import annotations
 
+from ansible import _internal
 from ansible import constants as C
 from ansible.plugins.action import ActionBase
 from ansible.utils.vars import merge_hash
@@ -35,15 +36,16 @@ class ActionModule(ActionBase):
         wrap_async = self._task.async_val
 
         # do work!
-        result = merge_hash(result, self._execute_module(task_vars=task_vars, wrap_async=wrap_async))
+        result_dict = merge_hash({}, self._execute_module(task_vars=task_vars, wrap_async=wrap_async))
 
         # hack to keep --verbose from showing all the setup module result
         # moved from setup module as now we filter out all _ansible_ from result
         if self._task.action in C._ACTION_SETUP:
-            result['_ansible_verbose_override'] = True
+            result_dict['_ansible_verbose_override'] = True
 
         if not wrap_async:
             # remove a temporary path we created
             self._remove_tmp_path(self._connection._shell.tmpdir)
 
-        return result
+        with _internal._task.UnifiedTaskResult.create_and_record(result_dict) as utr:
+            return utr
