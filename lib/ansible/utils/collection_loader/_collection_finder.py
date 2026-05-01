@@ -289,9 +289,46 @@ class _AnsibleCollectionFinder:
         # de-dupe
         self._n_playbook_paths = [os.path.join(_to_text(p), 'collections') for p in playbook_paths if not (p in added_paths or added_paths.add(p))]
         self._n_cached_collection_paths = None
+        self._n_cached_collection_qualified_paths = None
         # HACK: playbook CLI sets this relatively late, so we've already loaded some packages whose paths might depend on this. Fix those up.
         # NB: this should NOT be used for late additions; ideally we'd fix the playbook dir setup earlier in Ansible init
         # to prevent this from occurring
+        for pkg in ['ansible_collections', 'ansible_collections.ansible']:
+            self._reload_hack(pkg)
+
+    def set_configured_paths(self, paths):
+        """
+        Update the configured collection paths and clear all relevant caches.
+        
+        This method is used when collections_paths configuration changes during playbook execution.
+        It clears caches in the collection finder and also triggers plugin loader caches to be cleared.
+        """
+        if isinstance(paths, str):
+            paths = [paths]
+        elif paths is None:
+            paths = []
+
+        # expand any placeholders in configured paths
+        paths = [os.path.expanduser(_to_text(p)) for p in paths]
+
+        good_paths = []
+        # expand any placeholders in configured paths
+        for p in paths:
+            # ensure we always have ansible_collections
+            if os.path.basename(p) == 'ansible_collections':
+                p = os.path.dirname(p)
+            
+            if p not in good_paths and os.path.isdir(_to_bytes(os.path.join(p, 'ansible_collections'))):
+                good_paths.append(p)
+
+        self._n_configured_paths = good_paths
+        self._n_cached_collection_paths = None
+        self._n_cached_collection_qualified_paths = None
+        
+        # Clear sys.path_importer_cache to ensure our path hook will re-evaluate paths
+        sys.path_importer_cache.clear()
+        
+        # Reload hack for key collection packages
         for pkg in ['ansible_collections', 'ansible_collections.ansible']:
             self._reload_hack(pkg)
 

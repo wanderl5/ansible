@@ -62,6 +62,43 @@ class _AnsibleCollectionConfig(type):
         cls._require_finder()
         return [_to_text(p) for p in cls._collection_finder._n_collection_paths]
 
+    @collection_paths.setter
+    def collection_paths(cls, value):
+        """
+        Set the collection paths and clear all relevant caches.
+        
+        This allows updating collections_paths during playbook execution,
+        ensuring subsequent plugin searches will use the new paths.
+        """
+        cls._require_finder()
+        cls._collection_finder.set_configured_paths(value)
+        
+        # Also clear all plugin loader caches
+        from ansible.plugins.loader import get_all_plugin_loaders
+        for name, loader in get_all_plugin_loaders():
+            loader._clear_caches()
+
+    def clear_caches(cls):
+        """
+        Clear all collection and plugin caches.
+        
+        This can be called to force a full reload of all collection and plugin discovery.
+        """
+        cls._require_finder()
+        
+        # Clear collection finder caches
+        cls._collection_finder._n_cached_collection_paths = None
+        cls._collection_finder._n_cached_collection_qualified_paths = None
+        
+        # Clear sys.path_importer_cache
+        import sys
+        sys.path_importer_cache.clear()
+        
+        # Clear all plugin loader caches
+        from ansible.plugins.loader import get_all_plugin_loaders
+        for name, loader in get_all_plugin_loaders():
+            loader._clear_caches()
+
     @property
     def _internal_collections(cls):
         cls._require_finder()
