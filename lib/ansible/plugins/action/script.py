@@ -22,6 +22,7 @@ import re
 import shlex
 import typing as _t
 
+from ansible import _internal
 from ansible._internal._powershell import _script as _ps_script
 from ansible.errors import AnsibleError, AnsibleActionFail, AnsibleActionSkip
 from ansible.executor.powershell import module_manifest as ps_manifest
@@ -37,7 +38,7 @@ class ActionModule(ActionBase):
     # after chopping off a potential drive letter.
     windows_absolute_path_detection = re.compile(r'^(?:[a-zA-Z]\:)?(\\|\/)')
 
-    def run(self, tmp: str | None = None, task_vars: dict[str, _t.Any] | None = None) -> dict[str, _t.Any]:
+    def run(self, tmp: str | None = None, task_vars: dict[str, _t.Any] | None = None) -> _internal._task.UnifiedTaskResult:
         """ handler for file transfer operations """
         if task_vars is None:
             task_vars = dict()
@@ -107,7 +108,9 @@ class ActionModule(ActionBase):
                 # check mode is supported if 'creates' or 'removes' are provided
                 # the task has already been skipped if a change would not occur
                 if new_module_args['creates'] or new_module_args['removes']:
-                    return dict(changed=True)
+                    with _internal._task.UnifiedTaskResult.create_and_record() as utr:
+                        utr.changed = True
+                        return utr
                 # If the script doesn't return changed in the result, it defaults to True,
                 # but since the script may override 'changed', just skip instead of guessing.
                 else:
@@ -167,6 +170,7 @@ class ActionModule(ActionBase):
             if 'rc' in result and result['rc'] != 0:
                 result.update(msg='non-zero return code', failed=True)
 
-            return result
+            with _internal._task.UnifiedTaskResult.create_and_record(result) as utr:
+                return utr
         finally:
             self._remove_tmp_path(self._connection._shell.tmpdir)

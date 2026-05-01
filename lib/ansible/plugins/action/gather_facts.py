@@ -7,6 +7,7 @@ import os
 import time
 import typing as t
 
+from ansible import _internal
 from ansible import constants as C
 from ansible.errors import AnsibleActionFail
 from ansible.executor.module_common import _apply_action_arg_defaults
@@ -95,10 +96,10 @@ class ActionModule(ActionBase):
             # no network OS and setup not in list, add setup by default since 'smart'
             modules.append('ansible.legacy.setup')
 
-    def run(self, tmp: t.Optional[str] = None, task_vars: t.Optional[dict[str, t.Any]] = None) -> dict[str, t.Any]:
+    def run(self, tmp: t.Optional[str] = None, task_vars: t.Optional[dict[str, t.Any]] = None) -> _internal._task.UnifiedTaskResult:
 
-        result = super(ActionModule, self).run(tmp, task_vars)
-        result['ansible_facts'] = {}
+        super(ActionModule, self).run(tmp, task_vars)
+        result_dict = {'ansible_facts': {}}
 
         # copy the value with list() so we don't mutate the config
         modules = list(C.config.get_config_value('FACTS_MODULES', variables=task_vars))
@@ -132,7 +133,7 @@ class ActionModule(ActionBase):
                 elif res.get('skipped', False):
                     skipped[fact_module] = res
                 else:
-                    result = self._combine_task_result(result, res)
+                    result_dict = self._combine_task_result(result_dict, res)
 
             self._remove_tmp_path(self._connection._shell.tmpdir)
         else:
@@ -164,7 +165,7 @@ class ActionModule(ActionBase):
                         elif res.get('skipped', False):
                             skipped[module] = res
                         else:
-                            result = self._combine_task_result(result, res)
+                            result_dict = self._combine_task_result(result_dict, res)
                         del jobs[module]
                         break
                     else:
@@ -177,23 +178,24 @@ class ActionModule(ActionBase):
             self._task.async_val = async_val
 
         if skipped:
-            result['msg'] = f"The following modules were skipped: {', '.join(skipped.keys())}."
-            result['skipped_modules'] = skipped
+            result_dict['msg'] = f"The following modules were skipped: {', '.join(skipped.keys())}."
+            result_dict['skipped_modules'] = skipped
             if len(skipped) == len(modules):
-                result['skipped'] = True
+                result_dict['skipped'] = True
 
         if failed:
-            result['failed_modules'] = failed
+            result_dict['failed_modules'] = failed
 
-            result.update(_error_utils.result_dict_from_captured_errors(
+            result_dict.update(_error_utils.result_dict_from_captured_errors(
                 msg=f"The following modules failed to execute: {', '.join(failed.keys())}.",
                 errors=[r['exception'] for r in failed.values()],
             ))
 
         # tell executor facts were gathered
-        result['ansible_facts']['_ansible_facts_gathered'] = True
+        result_dict['ansible_facts']['_ansible_facts_gathered'] = True
 
         # hack to keep --verbose from showing all the setup module result
-        result['_ansible_verbose_override'] = True
+        result_dict['_ansible_verbose_override'] = True
 
-        return result
+        with _internal._task.UnifiedTaskResult.create_and_record(result_dict) as utr:
+            return utr

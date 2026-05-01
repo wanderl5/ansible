@@ -21,6 +21,7 @@ from __future__ import annotations
 import time
 from datetime import datetime, timedelta, timezone
 
+from ansible import _internal
 from ansible.module_utils.common.text.converters import to_text
 from ansible.plugins.action import ActionBase
 from ansible.utils.display import Display
@@ -70,7 +71,9 @@ class ActionModule(ActionBase):
 
         if self._task.check_mode:
             display.vvv("wait_for_connection: skipping for check_mode")
-            return dict(skipped=True)
+            with _internal._task.UnifiedTaskResult.create_and_record() as utr:
+                utr.skipped = True
+                return utr
 
         result = super(ActionModule, self).run(tmp, task_vars)
         del tmp  # tmp no longer has any effect
@@ -107,13 +110,19 @@ class ActionModule(ActionBase):
             self.do_until_success_or_timeout(ping_module_test, timeout, connect_timeout, what_desc="ping module test", sleep=sleep)
 
         except TimedOutException as e:
-            result['failed'] = True
-            result['msg'] = to_text(e)
+            with _internal._task.UnifiedTaskResult.create_and_record() as utr:
+                utr.failed = True
+                utr.msg = to_text(e)
+                elapsed = datetime.now() - start
+                utr.result_data['elapsed'] = elapsed.seconds
+                # remove a temporary path we created
+                self._remove_tmp_path(self._connection._shell.tmpdir)
+                return utr
 
         elapsed = datetime.now() - start
-        result['elapsed'] = elapsed.seconds
-
-        # remove a temporary path we created
-        self._remove_tmp_path(self._connection._shell.tmpdir)
-
-        return result
+        
+        with _internal._task.UnifiedTaskResult.create_and_record() as utr:
+            utr.result_data['elapsed'] = elapsed.seconds
+            # remove a temporary path we created
+            self._remove_tmp_path(self._connection._shell.tmpdir)
+            return utr

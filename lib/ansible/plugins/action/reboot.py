@@ -9,6 +9,7 @@ import time
 
 from datetime import datetime, timedelta, timezone
 
+from ansible import _internal
 from ansible.errors import AnsibleError, AnsibleConnectionFailure
 from ansible.module_utils.common.text.converters import to_native, to_text
 from ansible.module_utils.common.validation import check_type_list, check_type_str
@@ -424,10 +425,20 @@ class ActionModule(ActionBase):
         # If running with local connection, fail so we don't reboot ourselves
         if self._connection.transport == 'local':
             msg = 'Running {0} with local connection would reboot the control node.'.format(self._task.action)
-            return {'changed': False, 'elapsed': 0, 'rebooted': False, 'failed': True, 'msg': msg}
+            with _internal._task.UnifiedTaskResult.create_and_record() as utr:
+                utr.changed = False
+                utr.result_data['elapsed'] = 0
+                utr.result_data['rebooted'] = False
+                utr.failed = True
+                utr.msg = msg
+                return utr
 
         if self._task.check_mode:
-            return {'changed': True, 'elapsed': 0, 'rebooted': True}
+            with _internal._task.UnifiedTaskResult.create_and_record() as utr:
+                utr.changed = True
+                utr.result_data['elapsed'] = 0
+                utr.result_data['rebooted'] = True
+                return utr
 
         if task_vars is None:
             task_vars = {}
@@ -436,7 +447,7 @@ class ActionModule(ActionBase):
 
         result = super(ActionModule, self).run(tmp, task_vars)
 
-        if result.get('skipped', False) or result.get('failed', False):
+        if result.skipped or result.failed:
             return result
 
         distribution = self.get_distribution(task_vars)
@@ -445,10 +456,11 @@ class ActionModule(ActionBase):
         try:
             previous_boot_time = self.get_system_boot_time(distribution)
         except Exception as e:
-            result['failed'] = True
-            result['reboot'] = False
-            result['msg'] = to_text(e)
-            return result
+            with _internal._task.UnifiedTaskResult.create_and_record() as utr:
+                utr.failed = True
+                utr.result_data['reboot'] = False
+                utr.msg = to_text(e)
+                return utr
 
         # Get the original connection_timeout option var so it can be reset after
         original_connection_timeout = None
@@ -466,10 +478,10 @@ class ActionModule(ActionBase):
         reboot_result = self.perform_reboot(task_vars, distribution)
 
         if reboot_result['failed']:
-            result = reboot_result
             elapsed = datetime.now(timezone.utc) - reboot_result['start']
-            result['elapsed'] = elapsed.seconds
-            return result
+            reboot_result['elapsed'] = elapsed.seconds
+            with _internal._task.UnifiedTaskResult.create_and_record(reboot_result) as utr:
+                return utr
 
         if self.post_reboot_delay != 0:
             display.debug("{action}: waiting an additional {delay} seconds".format(action=self._task.action, delay=self.post_reboot_delay))
@@ -481,5 +493,6 @@ class ActionModule(ActionBase):
 
         elapsed = datetime.now(timezone.utc) - reboot_result['start']
         result['elapsed'] = elapsed.seconds
-
-        return result
+        
+        with _internal._task.UnifiedTaskResult.create_and_record(result) as utr:
+            return utr
