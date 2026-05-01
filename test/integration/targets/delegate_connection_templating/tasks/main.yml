@@ -1,0 +1,77 @@
+---
+- name: Test delegated connection with templated variable
+  hosts: localhost
+  gather_facts: no
+  vars:
+    my_connection_type: local
+    delegate_host: localhost
+  tasks:
+    - name: Add delegated host with templated connection
+      add_host:
+        name: delegated_host
+        ansible_connection: "{{ my_connection_type }}"
+        ansible_host: "{{ delegate_host }}"
+
+    - name: Test delegated task with templated connection variable
+      debug:
+        msg: "Delegated task with templated connection works!"
+      delegate_to: delegated_host
+      register: result
+
+    - name: Assert the task ran successfully
+      assert:
+        that:
+          - result is success
+
+- name: Test delegated connection with inline template variable
+  hosts: localhost
+  gather_facts: no
+  vars:
+    ansible_remote_tmp: /tmp/ansible
+  tasks:
+    - name: Add host with connection as template variable
+      add_host:
+        name: test_host
+        ansible_connection: "{{ 'local' }}"
+        ansible_host: 127.0.0.1
+        ansible_remote_tmp: /tmp/ansible
+
+    - name: Run task on delegated host with templated connection
+      command: echo "Success"
+      delegate_to: test_host
+      register: cmd_result
+
+    - name: Verify command output
+      assert:
+        that:
+          - cmd_result.stdout == "Success"
+          - cmd_result is success
+
+- name: Test multiple templated connection variables
+  hosts: localhost
+  gather_facts: no
+  vars:
+    conn_type: local
+    conn_host: 127.0.0.1
+    conn_port: 22
+    conn_user: testuser
+  tasks:
+    - name: Add host with multiple templated connection vars
+      add_host:
+        name: multi_var_host
+        ansible_connection: "{{ conn_type }}"
+        ansible_host: "{{ conn_host }}"
+        ansible_port: "{{ conn_port }}"
+        ansible_user: "{{ conn_user }}"
+        ansible_remote_tmp: /tmp/ansible
+
+    - name: Test task with multiple templated connection variables
+      debug:
+        msg: "Connection: {{ ansible_connection }}, Host: {{ ansible_host }}"
+      delegate_to: multi_var_host
+      register: multi_result
+
+    - name: Assert multi-variable task succeeded
+      assert:
+        that:
+          - multi_result is success
