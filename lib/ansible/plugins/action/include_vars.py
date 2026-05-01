@@ -8,6 +8,7 @@ import re
 import pathlib
 
 import ansible.constants as C
+from ansible import _internal
 from ansible.errors import AnsibleError
 from ansible._internal._datatag._tags import SourceWasEncrypted
 from ansible.module_utils.common.text.converters import to_native
@@ -70,7 +71,7 @@ class ActionModule(ActionBase):
         if not isinstance(self.valid_extensions, list):
             raise AnsibleError("The 'extensions' option must be a list.", obj=self.valid_extensions)
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         """ Load yml files recursively from a directory.
         """
         del tmp  # tmp no longer has any effect

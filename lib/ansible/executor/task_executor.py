@@ -536,6 +536,8 @@ class TaskExecutor:
                         task_ctx.pending_changes = _task.PendingChanges()
                         utr = self._handler.run(task_vars=task_ctx.task_vars)
                         utr.pending_changes = task_ctx.pending_changes
+                        # Ensure the result is recorded (in case the plugin didn't use create_and_record)
+                        task_ctx._record_result(utr)
                     finally:
                         task_ctx.pending_changes = None
 

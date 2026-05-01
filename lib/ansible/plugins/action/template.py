@@ -18,6 +18,7 @@ from jinja2.defaults import (
     VARIABLE_START_STRING,
 )
 
+from ansible import _internal
 from ansible import constants as C
 from ansible.config.manager import ensure_type
 from ansible.errors import AnsibleError, AnsibleActionFail
@@ -33,7 +34,7 @@ class ActionModule(ActionBase):
     TRANSFERS_FILES = True
     DEFAULT_NEWLINE_SEQUENCE = "\n"
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         """ handler for template operations """
 
         if task_vars is None:

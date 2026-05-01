@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 
+from ansible import _internal
 from ansible.errors import AnsibleActionFail, AnsibleActionSkip
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible.plugins.action import ActionBase
@@ -28,7 +29,7 @@ class ActionModule(ActionBase):
 
     TRANSFERS_FILES = True
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         """ handler for unarchive operations """
         if task_vars is None:
             task_vars = dict()

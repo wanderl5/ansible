@@ -25,6 +25,7 @@ import stat
 import tempfile
 import typing as _t
 
+from ansible import _internal
 from ansible import constants as C
 from ansible.errors import AnsibleError, AnsibleActionFail, AnsibleFileNotFound
 from ansible.module_utils.basic import FILE_COMMON_ARGUMENTS
@@ -408,7 +409,7 @@ class ActionModule(ActionBase):
         if content is not None:
             os.remove(content_tempfile)
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         try:
             result = self._run(task_vars=task_vars)
             return self._ensure_invocation(result, task_vars=task_vars)

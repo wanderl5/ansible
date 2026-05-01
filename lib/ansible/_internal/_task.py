@@ -1404,6 +1404,60 @@ class UnifiedTaskResult:
 
         self.failed_when_result = result
 
+    def __getitem__(self, key: str) -> object:
+        """Dict-like getitem access for backward compatibility."""
+        # Check if key is a known field
+        field_mapping = self.get_result_key_to_resolved_field_mapping(source_is_module=self.is_module)
+        if key in field_mapping and field_mapping[key] is not DROP_AND_WARN:
+            field_name = field_mapping[key].name
+            if hasattr(self, field_name):
+                return getattr(self, field_name)
+        
+        # Fall back to result_data
+        if key in self.result_data:
+            return self.result_data[key]
+        
+        raise KeyError(key)
+
+    def __setitem__(self, key: str, value: object) -> None:
+        """Dict-like setitem access for backward compatibility."""
+        # Check if key is a known field that can be set directly
+        field_mapping = self.get_result_key_to_resolved_field_mapping(source_is_module=self.is_module)
+        if key in field_mapping and field_mapping[key] is not DROP_AND_WARN:
+            field_name = field_mapping[key].name
+            if hasattr(self, field_name):
+                try:
+                    setattr(self, field_name, value)
+                    return
+                except AttributeError:
+                    # Some fields are read-only, fall back to result_data
+                    pass
+        
+        # Fall back to result_data for unknown or read-only fields
+        self.result_data[key] = value
+
+    def __contains__(self, key: str) -> bool:
+        """Dict-like contains check for backward compatibility."""
+        field_mapping = self.get_result_key_to_resolved_field_mapping(source_is_module=self.is_module)
+        if key in field_mapping and field_mapping[key] is not DROP_AND_WARN:
+            field_name = field_mapping[key].name
+            if hasattr(self, field_name) and getattr(self, field_name) is not None:
+                return True
+        
+        return key in self.result_data
+
+    def update(self, other: dict[str, object]) -> None:
+        """Dict-like update for backward compatibility."""
+        for key, value in other.items():
+            self[key] = value
+
+    def get(self, key: str, default: object = None) -> object:
+        """Dict-like get for backward compatibility."""
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
 
 def _normalize_traceback(value: object | None) -> str | None:
     """Normalize the provided traceback value, returning None if it is falsey."""

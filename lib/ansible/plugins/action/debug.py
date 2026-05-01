@@ -17,6 +17,9 @@
 # along with Ansible.  If not, see <http://www.gnu.org/licenses/>.
 from __future__ import annotations
 
+import dataclasses
+
+from ansible import _internal
 from ansible.errors import AnsibleValueOmittedError, AnsibleError
 from ansible.module_utils.common.validation import _check_type_str_no_conversion
 from ansible.plugins.action import ActionBase, VariableLayer
@@ -91,4 +94,12 @@ class ActionModule(ActionBase):
         # RPFIX-5: DEPRECATION: add deferred deprecation to remove this when INJECT_FACTS_AS_VARS is gone
         self.register_host_variables({}, VariableLayer.CACHEABLE_FACT)  # ensure that legacy ansible_facts behavior is not triggered
 
-        return result
+        # Ensure the result is recorded
+        with _internal._task.UnifiedTaskResult.create_and_record() as utr:
+            utr.update(result.as_result_dict() if hasattr(result, 'as_result_dict') else {})
+            # Copy over all fields and result_data
+            for field in dataclasses.fields(result.__class__):
+                if hasattr(result, field.name):
+                    setattr(utr, field.name, getattr(result, field.name))
+            utr.result_data.update(result.result_data)
+            return utr

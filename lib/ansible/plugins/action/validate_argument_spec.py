@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from ansible import _internal
 from ansible.errors import AnsibleError
 from ansible.plugins.action import ActionBase
 from ansible.module_utils.common.arg_spec import ArgumentSpecValidator
@@ -34,7 +35,7 @@ class ActionModule(ActionBase):
         args = self._templar.template(args)
         return args
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         """
         Validate an argument specification against a provided set of data.
 

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from ansible import _internal
 from ansible.plugins.action import ActionBase
 from ansible.utils.vars import merge_hash
 
@@ -16,7 +17,7 @@ class ActionModule(ActionBase):
 
         return self._remote_expand_user(async_dir)
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
 
         results = super(ActionModule, self).run(tmp, task_vars)
 

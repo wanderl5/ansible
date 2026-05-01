@@ -148,8 +148,8 @@ class ActionBase(ABC, _AnsiblePluginInfoMixin):
         if self._connection._shell.tmpdir is None and self._early_needs_tmp_path():
             self._make_tmp_path()
 
-        with _task.UnifiedTaskResult.create_and_record() as utr:
-            return utr
+        # Return a UnifiedTaskResult that acts like a dict for backward compatibility
+        return _task.UnifiedTaskResult(is_module=False)
 
     def validate_argument_spec(self, argument_spec=None,
                                mutually_exclusive=None,

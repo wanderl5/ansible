@@ -493,6 +493,6 @@ class ActionModule(ActionBase):
 
         elapsed = datetime.now(timezone.utc) - reboot_result['start']
         result['elapsed'] = elapsed.seconds
-        
+
         with _internal._task.UnifiedTaskResult.create_and_record(result) as utr:
             return utr

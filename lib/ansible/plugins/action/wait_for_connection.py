@@ -120,7 +120,7 @@ class ActionModule(ActionBase):
                 return utr
 
         elapsed = datetime.now() - start
-        
+
         with _internal._task.UnifiedTaskResult.create_and_record() as utr:
             utr.result_data['elapsed'] = elapsed.seconds
             # remove a temporary path we created

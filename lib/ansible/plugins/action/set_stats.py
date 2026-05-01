@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from ansible import _internal
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible.plugins.action import ActionBase
 from ansible.utils.vars import validate_variable_name
@@ -29,7 +30,7 @@ class ActionModule(ActionBase):
     _requires_connection = False
 
     # TODO: document this in non-empty set_stats.py module
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         if task_vars is None:
             task_vars = dict()
 
