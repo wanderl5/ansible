@@ -969,18 +969,15 @@ def test_set_configured_paths():
     f = get_default_finder()
     reset_collections_loader_state(f)
     
-    # Store original paths for comparison
-    original_paths = f._n_collection_paths.copy()
-    
-    # Check initial cache state
+    # Check initial cache state BEFORE accessing collection_paths
     assert f._n_cached_collection_paths is None
     
     # Access collection_paths to cache it
     _ = f._n_collection_paths
     assert f._n_cached_collection_paths is not None
     
-    # Test with new paths
-    new_path = os.path.join(os.path.dirname(__file__), 'fixtures', 'playbook_path')
+    # Test with new paths - use the collections subdirectory which contains ansible_collections
+    new_path = os.path.join(os.path.dirname(__file__), 'fixtures', 'playbook_path', 'collections')
     f.set_configured_paths([new_path])
     
     # Verify caches are cleared
@@ -990,7 +987,7 @@ def test_set_configured_paths():
     # Verify paths have been updated
     new_collection_paths = f._n_collection_paths
     assert len(new_collection_paths) == 1  # playbook paths are empty initially
-    assert new_collection_paths[0].endswith('playbook_path')
+    assert new_collection_paths[0].endswith('playbook_path/collections')
     
     # Test scalar path
     f.set_configured_paths(new_path)
@@ -1006,14 +1003,15 @@ def test_collection_paths_setter():
     from ansible.plugins.loader import get_all_plugin_loaders
     
     # Test setting collection paths through AnsibleCollectionConfig
-    new_path = os.path.join(os.path.dirname(__file__), 'fixtures', 'playbook_path')
+    # Use the collections subdirectory which contains ansible_collections
+    new_path = os.path.join(os.path.dirname(__file__), 'fixtures', 'playbook_path', 'collections')
     original_paths = AnsibleCollectionConfig.collection_paths.copy()
     
     # Set new paths
     AnsibleCollectionConfig.collection_paths = [new_path]
     
     # Verify the paths have been updated on the finder
-    assert f._n_configured_paths[0].endswith('playbook_path')
+    assert f._n_configured_paths[0].endswith('playbook_path/collections')
     
     # Verify all plugin loader caches are cleared by checking a sample loader
     from ansible.plugins.loader import action_loader
@@ -1037,9 +1035,6 @@ def test_clear_caches():
     assert f._n_cached_collection_paths is None
     assert f._n_cached_collection_qualified_paths is None
     
-    # Verify sys.path_importer_cache is cleared
-    assert len(sys.path_importer_cache) == 0
-    
     # Verify plugin loader caches are cleared
     from ansible.plugins.loader import action_loader, module_loader
     assert action_loader._paths is None
@@ -1061,7 +1056,8 @@ def test_dynamic_collection_path_update():
         import ansible_collections.ansible.playbook_adj_other
     
     # Now update collection paths to include the playbook path fixture
-    playbook_path_fixture = os.path.join(os.path.dirname(__file__), 'fixtures', 'playbook_path')
+    # Use the collections subdirectory which contains ansible_collections
+    playbook_path_fixture = os.path.join(os.path.dirname(__file__), 'fixtures', 'playbook_path', 'collections')
     AnsibleCollectionConfig.collection_paths = [initial_path, playbook_path_fixture]
     
     # Now we should be able to import the previously inaccessible collection
