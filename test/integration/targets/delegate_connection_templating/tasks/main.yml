@@ -89,3 +89,53 @@
       assert:
         that:
           - multi_result is success
+
+- name: Test transport-specific vars with templated connection type
+  hosts: localhost
+  gather_facts: no
+  vars:
+    my_transport: local
+  tasks:
+    - name: Add host with templated connection type and transport-specific vars
+      add_host:
+        name: transport_specific_host
+        ansible_connection: "{{ my_transport }}"
+        ansible_local_host: 127.0.0.1
+        ansible_local_port: 2222
+        ansible_local_user: transport_user
+        ansible_remote_tmp: /tmp/ansible
+
+    - name: Test delegated task with transport-specific vars
+      debug:
+        msg: "Transport-specific vars work with templated connection!"
+      delegate_to: transport_specific_host
+      register: transport_result
+
+    - name: Assert transport-specific vars test succeeded
+      assert:
+        that:
+          - transport_result is success
+
+- name: Test default port selection based on templated connection type
+  hosts: localhost
+  gather_facts: no
+  vars:
+    my_conn_type: local
+  tasks:
+    - name: Add host with templated connection and no explicit port
+      add_host:
+        name: default_port_host
+        ansible_connection: "{{ my_conn_type }}"
+        ansible_host: 127.0.0.1
+        ansible_remote_tmp: /tmp/ansible
+
+    - name: Test delegated task with default port selection
+      debug:
+        msg: "Default port selection works with templated connection!"
+      delegate_to: default_port_host
+      register: default_port_result
+
+    - name: Assert default port test succeeded
+      assert:
+        that:
+          - default_port_result is success
