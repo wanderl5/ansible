@@ -74,11 +74,11 @@ def _deprecate_top_level_fact(value: t.Any) -> t.Any:
 _INJECT_FACTS, _INJECT_FACTS_ORIGIN = C.config.get_config_value_and_origin('INJECT_FACTS_AS_VARS')
 
 
-def _clean_and_deprecate_top_level_facts(facts: Mapping[str, object]) -> dict[str, object]:
+def _clean_and_deprecate_top_level_facts(facts: Mapping[str, object], module_name: str | None = None) -> dict[str, object]:
     if _INJECT_FACTS_ORIGIN == 'default':
-        cleaned_facts = {k: _deprecate_top_level_fact(v) if k != 'ansible_local' else v for k, v in clean_facts(facts).items()}
+        cleaned_facts = {k: _deprecate_top_level_fact(v) if k != 'ansible_local' else v for k, v in clean_facts(facts, module_name).items()}
     else:
-        cleaned_facts = clean_facts(facts)
+        cleaned_facts = clean_facts(facts, module_name)
 
     return cleaned_facts
 

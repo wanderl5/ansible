@@ -571,7 +571,7 @@ class TaskExecutor:
                     ))
 
                     if _INJECT_FACTS:
-                        task_ctx.update_task_vars(_clean_and_deprecate_top_level_facts(cacheable_fact_layer))
+                        task_ctx.update_task_vars(_clean_and_deprecate_top_level_facts(cacheable_fact_layer, module_name=self._task.action))
 
                 if include_vars_layer := utr.pending_changes.register_host_variables.get(_task.VariableLayer.INCLUDE_VARS):
                     task_ctx.update_task_vars(include_vars_layer)
