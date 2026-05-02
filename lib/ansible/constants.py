@@ -181,6 +181,13 @@ MAGIC_VARIABLE_MAPPING = dict(
     become_flags=('ansible_become_flags', ),
 )
 
+RESERVED_FACT_NAMES = frozenset.union(
+    INTERNAL_STATIC_VARS,
+    COMMON_CONNECTION_VARS,
+    RESTRICTED_RESULT_KEYS,
+    *(vars for var_tuple in MAGIC_VARIABLE_MAPPING.values() for vars in var_tuple),
+)
+
 # POPULATE SETTINGS FROM CONFIG ###
 for setting in config.get_configuration_definitions():
     set_constant(setting, config.get_config_value(setting, variables=vars()))

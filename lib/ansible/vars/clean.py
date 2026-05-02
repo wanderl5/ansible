@@ -80,12 +80,23 @@ def strip_internal_keys[T: Sequence | MutableMapping](dirty: T, exceptions: set[
     return dirty
 
 
-def clean_facts(facts: Mapping[str, object]):
+def clean_facts(facts: Mapping[str, object], module_name: str | None = None):
     """ remove facts that can override internal keys or otherwise deemed unsafe """
     data = module_response_deepcopy(facts)
 
     remove_keys = set()
     fact_keys = set(data.keys())
+
+    reserved_conflicts = fact_keys.intersection(C.RESERVED_FACT_NAMES)
+    if reserved_conflicts:
+        module_label = f" module '{module_name}'" if module_name else ""
+        for conflict_key in reserved_conflicts:
+            display.warning(
+                f"The module{module_label} returned a fact named '{conflict_key}' "
+                f"which conflicts with an Ansible reserved variable. "
+                f"This fact will be removed from the module's output to avoid overriding the reserved variable."
+            )
+
     # first we add all of our magic variable names to the set of
     # keys we want to remove from facts
     # NOTE: these will eventually disappear in favor of others below
