@@ -87,15 +87,21 @@ def clean_facts(facts: Mapping[str, object], module_name: str | None = None):
     remove_keys = set()
     fact_keys = set(data.keys())
 
+    # 检测保留变量冲突
     reserved_conflicts = fact_keys.intersection(C.RESERVED_FACT_NAMES)
     if reserved_conflicts:
-        module_label = f" module '{module_name}'" if module_name else ""
         for conflict_key in reserved_conflicts:
-            display.warning(
-                f"The module{module_label} returned a fact named '{conflict_key}' "
-                f"which conflicts with an Ansible reserved variable. "
-                f"This fact will be removed from the module's output to avoid overriding the reserved variable."
-            )
+            if module_name:
+                display.warning(
+                    f"Module '{module_name}' returned a fact named '{conflict_key}' "
+                    f"which conflicts with an Ansible reserved variable. "
+                    f"This fact will be removed from the module's output."
+                )
+            else:
+                display.warning(
+                    f"Found a fact named '{conflict_key}' which conflicts with an Ansible reserved variable. "
+                    f"This fact will be removed from the module's output."
+                )
 
     # first we add all of our magic variable names to the set of
     # keys we want to remove from facts
@@ -125,10 +131,13 @@ def clean_facts(facts: Mapping[str, object], module_name: str | None = None):
     for fact_key in fact_keys:
         if re_interp.match(fact_key):
             remove_keys.add(fact_key)
+    
     # then we remove them (except for ssh host keys)
     for r_key in remove_keys:
         if not r_key.startswith('ansible_ssh_host_key_'):
-            display.warning("Removed restricted key from module data: %s" % (r_key))
+            # 避免重复输出警告（已在上面输出了针对保留变量的警告）
+            if r_key not in reserved_conflicts:
+                display.warning("Removed restricted key from module data: %s" % (r_key))
             del data[r_key]
 
     return strip_internal_keys(data)
