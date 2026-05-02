@@ -27,7 +27,7 @@ class ActionModule(ActionBase):
     _supports_check_mode = True
     _supports_async = True
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
 
         # individual modules might disagree but as the generic the action plugin, pass at this point.
         result = super(ActionModule, self).run(tmp, task_vars)

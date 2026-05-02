@@ -60,7 +60,7 @@ class ActionModule(ActionBase):
 
         raise TimedOutException("timed out waiting for %s: %s" % (what_desc, error))
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         if task_vars is None:
             task_vars = dict()
 

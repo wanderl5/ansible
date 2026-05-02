@@ -419,7 +419,7 @@ class ActionModule(ActionBase):
 
         return result
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         self._supports_check_mode = True
 
         # If running with local connection, fail so we don't reboot ourselves

@@ -39,7 +39,7 @@ class ActionModule(ActionBase):
     TRANSFERS_FILES = False
     _requires_connection = False
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         validation_result, new_module_args = self.validate_argument_spec(
             argument_spec=dict(
                 msg=dict(type='raw', default='Hello world!'),

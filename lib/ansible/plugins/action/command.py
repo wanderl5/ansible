@@ -10,7 +10,7 @@ from ansible.utils.vars import merge_hash
 
 class ActionModule(ActionBase):
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         self._supports_async = True
         super(ActionModule, self).run(tmp, task_vars)
         del tmp  # tmp no longer has any effect

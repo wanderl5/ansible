@@ -1446,9 +1446,12 @@ class UnifiedTaskResult:
         
         return key in self.result_data
 
-    def update(self, other: dict[str, object]) -> None:
+    def update(self, other: dict[str, object] | None = None, **kwargs: object) -> None:
         """Dict-like update for backward compatibility."""
-        for key, value in other.items():
+        if other is not None:
+            for key, value in other.items():
+                self[key] = value
+        for key, value in kwargs.items():
             self[key] = value
 
     def get(self, key: str, default: object = None) -> object:

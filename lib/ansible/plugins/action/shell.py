@@ -3,13 +3,14 @@
 
 from __future__ import annotations
 
+from ansible import _internal
 from ansible.errors import AnsibleActionFail
 from ansible.plugins.action import ActionBase
 
 
 class ActionModule(ActionBase):
 
-    def run(self, tmp=None, task_vars=None):
+    def run(self, tmp=None, task_vars=None) -> _internal._task.UnifiedTaskResult:
         del tmp  # tmp no longer has any effect
 
         # Shell module is implemented via command with a special arg
