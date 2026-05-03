@@ -105,7 +105,7 @@ class ActionModule(ActionBase):
 
             if boolean(remote_src, strict=False):
                 # call assemble via ansible.legacy to allow library/ overrides of the module without collection search
-                return self._execute_module(module_name='ansible.legacy.assemble', task_vars=task_vars).to_dict()
+                return self._execute_module(module_name='ansible.legacy.assemble', task_vars=task_vars)
 
             src = self._find_needle('files', src)
 
@@ -150,9 +150,9 @@ class ActionModule(ActionBase):
                 res = self._execute_module(module_name='ansible.legacy.copy', module_args=new_module_args, task_vars=task_vars)
                 if diff:
                     res.result_data['diff'] = diff
-                return res.to_dict()
+                return res
             else:
-                return self._execute_module(module_name='ansible.legacy.file', module_args=new_module_args, task_vars=task_vars).to_dict()
+                return self._execute_module(module_name='ansible.legacy.file', module_args=new_module_args, task_vars=task_vars)
 
         finally:
             self._remove_tmp_path(self._connection._shell.tmpdir)

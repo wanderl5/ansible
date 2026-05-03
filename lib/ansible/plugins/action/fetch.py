@@ -114,7 +114,7 @@ class ActionModule(ActionBase):
                         result['file'] = source
                         result['changed'] = False
                     else:
-                        result.update(slurpres.to_dict())
+                        result.update(slurpres)
 
                     if 'not found' in (slurpres.msg or ''):
                         result['msg'] = "the remote file does not exist, not transferring, ignored"

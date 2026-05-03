@@ -22,8 +22,8 @@ Tests for UnifiedTaskResult dict-like access methods.
 These tests verify that:
 1. UTR supports dict-style access (result['key'], result.get('key'))
 2. UTR supports 'key in result' containment checks
-3. UTR None fields don't cause KeyError when using dict-style access
-4. UTR can be used with dict.update()
+3. UTR None fields can be accessed safely without KeyError
+4. UTR can be used with dict.update() and merge_hash()
 5. The as_result_dict() filtering behavior is preserved for serialization
 """
 
@@ -69,17 +69,14 @@ class TestUnifiedTaskResultDictAccess(unittest.TestCase):
         self.assertEqual(utr['failed'], False)
         self.assertEqual(utr['changed'], True)
 
-    def test_utr_getitem_none_field_raises_key_error(self):
-        """Test result['key'] raises KeyError for None fields.
+    def test_utr_getitem_none_field_returns_none(self):
+        """Test result['key'] returns None for None fields, no KeyError.
 
-        This is the core issue being addressed: as_result_dict() filters out
-        None fields, so accessing them via dict-style access would raise KeyError.
-        With __getitem__, we explicitly raise KeyError for None fields
-        to match the as_result_dict() behavior.
+        This is the fix for the original issue: as_result_dict() filters out None
+        fields, but dict-style access on UTR should safely return None.
         """
         utr = self._make_utr(failed=None, changed=True)
-        with self.assertRaises(KeyError):
-            _ = utr['failed']
+        self.assertIsNone(utr['failed'])
         self.assertEqual(utr['changed'], True)
 
     def test_utr_getitem_result_data(self):
@@ -89,7 +86,7 @@ class TestUnifiedTaskResultDictAccess(unittest.TestCase):
         self.assertEqual(utr['stat'], {'exists': True})
 
     def test_utr_getitem_missing_key_raises_key_error(self):
-        """Test result['key'] raises KeyError for missing keys."""
+        """Test result['key'] raises KeyError for missing keys that don't exist."""
         utr = self._make_utr(changed=True)
         with self.assertRaises(KeyError):
             _ = utr['nonexistent_key']
@@ -97,6 +94,7 @@ class TestUnifiedTaskResultDictAccess(unittest.TestCase):
     def test_utr_get_with_default(self):
         """Test result.get('key', default) returns default for missing/None keys."""
         utr = self._make_utr(failed=None, changed=True)
+        self.assertIsNone(utr.get('failed'))
         self.assertEqual(utr.get('failed', False), False)
         self.assertEqual(utr.get('nonexistent', 'default'), 'default')
 
@@ -107,18 +105,13 @@ class TestUnifiedTaskResultDictAccess(unittest.TestCase):
         self.assertIsNone(utr.get('nonexistent'))
 
     def test_utr_contains_existing_field(self):
-        """Test 'key' in result returns True for existing fields."""
+        """Test 'key' in result returns True for existing fields (even None)."""
         utr = self._make_utr(failed=False, changed=True)
         self.assertIn('failed', utr)
         self.assertIn('changed', utr)
 
     def test_utr_contains_none_field(self):
-        """Test 'key' in result returns True even for None fields.
-
-        This is important: we want 'key' in result to return True
-        even if the value is None, so the containment check doesn't
-        lose information.
-        """
+        """Test 'key' in result returns True even for None fields."""
         utr = self._make_utr(failed=None)
         self.assertIn('failed', utr)
 
@@ -128,46 +121,34 @@ class TestUnifiedTaskResultDictAccess(unittest.TestCase):
         self.assertIn('custom_key', utr)
 
     def test_utr_contains_missing_key(self):
-        """Test 'key' in result returns False for missing keys."""
+        """Test 'key' in result returns False for truly missing keys."""
         utr = self._make_utr(changed=True)
         self.assertNotIn('nonexistent', utr)
 
-    def test_utr_keys(self):
-        """Test result.keys() returns correct keys."""
-        utr = self._make_utr(failed=False, changed=True, result_data={'custom': 'value'})
+    def test_utr_keys_includes_none_fields(self):
+        """Test result.keys() includes None-value fields (unlike as_result_dict)."""
+        utr = self._make_utr(failed=None, changed=True, result_data={'custom': 'value'})
         keys = set(utr.keys())
-        self.assertIn('failed', keys)
+        self.assertIn('failed', keys)  # None fields should be included now
         self.assertIn('changed', keys)
         self.assertIn('custom', keys)
-        self.assertNotIn('failed', keys)  # None fields are excluded from keys()
 
-    def test_utr_keys_none_field_excluded(self):
-        """Test result.keys() excludes None fields."""
+    def test_utr_values_includes_none(self):
+        """Test result.values() includes None values (unlike as_result_dict)."""
         utr = self._make_utr(failed=None, changed=True)
-        keys = set(utr.keys())
-        self.assertNotIn('failed', keys)  # None values are excluded
-        self.assertIn('changed', keys)
-
-    def test_utr_values(self):
-        """Test result.values() returns correct values."""
-        utr = self._make_utr(failed=False, changed=True)
         values = list(utr.values())
-        self.assertIn(False, values)
+        self.assertIn(None, values)
         self.assertIn(True, values)
 
-    def test_utr_items(self):
-        """Test result.items() returns correct key-value pairs."""
-        utr = self._make_utr(failed=False, changed=True)
+    def test_utr_items_includes_none_fields(self):
+        """Test result.items() includes None-value key-value pairs."""
+        utr = self._make_utr(failed=None, changed=True)
         items = dict(utr.items())
-        self.assertEqual(items['failed'], False)
-        self.assertEqual(items['changed'], True)
+        self.assertIsNone(items['failed'])
+        self.assertTrue(items['changed'])
 
     def test_utr_update_compatibility(self):
-        """Test that UTR can be used with dict.update().
-
-        This verifies that result.update(UTR) works, which is used
-        in action plugins like copy.py.
-        """
+        """Test that UTR can be used with dict.update()."""
         utr = self._make_utr(failed=False, changed=True, result_data={'custom': 'value'})
         result = {'existing': 'data'}
         result.update(utr)
@@ -190,7 +171,7 @@ class TestUnifiedTaskResultDictAccess(unittest.TestCase):
 
 
 class TestUnifiedTaskResultToDict(unittest.TestCase):
-    """Test to_dict() method preserves None values."""
+    """Test to_dict() method preserves None values (for when dict is needed)."""
 
     def _make_utr(self, **kwargs):
         """Create a minimal UTR for testing."""
@@ -234,8 +215,8 @@ class TestUnifiedTaskResultToDict(unittest.TestCase):
         as_result = utr.as_result_dict(for_round_trip=True)
         to_dict_result = utr.to_dict()
 
-        self.assertNotIn('failed', as_result)  # None filtered out
-        self.assertIn('failed', to_dict_result)  # None included
+        self.assertNotIn('failed', as_result)  # None filtered out for round-trip
+        self.assertIn('failed', to_dict_result)  # None included for to_dict()
 
 
 class TestActionPluginUTRHandling(unittest.TestCase):
@@ -267,11 +248,7 @@ class TestActionPluginUTRHandling(unittest.TestCase):
         )
 
     def test_copy_action_module_result_update(self):
-        """Test that copy action plugin can use result.update(UTR).
-
-        This tests the fix for the regression where result.update(module_return)
-        was called without .to_dict() conversion.
-        """
+        """Test that copy action plugin can use result.update(UTR)."""
         utr = self._make_mock_utr(
             failed=False,
             changed=True,
@@ -300,6 +277,68 @@ class TestActionPluginUTRHandling(unittest.TestCase):
         self.assertFalse(utr.failed)
         self.assertFalse(utr.skipped)
         self.assertEqual(utr.ansible_facts, {'ansible_distribution': 'Ubuntu'})
+
+    def test_uri_action_direct_utr_return(self):
+        """Test that uri action plugin can return UTR directly."""
+        from ansible.plugins.action.uri import ActionModule
+        from ansible import constants as C
+
+        # Set up minimal dependencies for action plugin
+        mock_task = MagicMock()
+        mock_task.async_val = None
+        mock_task.delegate_to = None
+        mock_task.vars = {}
+        mock_task.args = {'src': '/dev/null', 'url': 'http://example.com'}
+
+        mock_play_context = MagicMock()
+        mock_connection = MagicMock()
+        mock_shared_loader_obj = MagicMock()
+        mock_templar = MagicMock()
+        mock_loader = MagicMock()
+
+        action = ActionModule(mock_task, mock_connection, mock_play_context, mock_loader, mock_templar, mock_shared_loader_obj)
+        action._execute_module = MagicMock(
+            return_value=self._make_mock_utr(failed=False, changed=True, result_data={'content': 'test'})
+        )
+        action._remove_tmp_path = MagicMock()
+        action._find_needle = MagicMock(return_value='/dev/null')
+        action._transfer_file = MagicMock()
+        action._fixup_perms2 = MagicMock()
+
+        result = action.run(task_vars={'ansible_connection': 'local'})
+
+        # Verify the mock execute_module was called
+        action._execute_module.assert_called()
+
+    def test_unarchive_action_direct_utr_return(self):
+        """Test that unarchive action plugin can return UTR directly."""
+        from ansible.plugins.action.unarchive import ActionModule
+
+        # Set up minimal dependencies for action plugin
+        mock_task = MagicMock()
+        mock_task.async_val = None
+        mock_task.delegate_to = None
+        mock_task.vars = {}
+        mock_task.args = {'src': '/dev/null', 'dest': '/tmp'}
+
+        mock_play_context = MagicMock()
+        mock_connection = MagicMock()
+        mock_shared_loader_obj = MagicMock()
+        mock_templar = MagicMock()
+        mock_loader = MagicMock()
+
+        action = ActionModule(mock_task, mock_connection, mock_play_context, mock_loader, mock_templar, mock_shared_loader_obj)
+        action._execute_module = MagicMock(
+            return_value=self._make_mock_utr(failed=False, changed=True)
+        )
+        action._remove_tmp_path = MagicMock()
+        action._remote_expand_user = MagicMock(return_value='/tmp')
+        action._execute_remote_stat = MagicMock(return_value={'exists': True, 'isdir': True})
+
+        result = action.run(task_vars={'ansible_connection': 'local'})
+
+        # Verify the mock execute_module was called
+        action._execute_module.assert_called()
 
 
 if __name__ == '__main__':

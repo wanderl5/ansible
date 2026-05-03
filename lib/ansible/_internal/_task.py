@@ -1033,15 +1033,13 @@ class UnifiedTaskResult:
         This enables `result['key']` access on UTR objects, maintaining
         backward compatibility with code that accesses module results as dicts.
 
-        Raises KeyError if the key is not found in the UTR fields or result_data.
+        Returns None if the key is a UTR field but has a None value (does not raise KeyError).
+        Raises KeyError only if the key is not found in UTR fields or result_data.
         """
         field_mapping = self._get_field_name_to_result_key_mapping(for_callback=False, for_round_trip=False)
         for field_name, result_key in field_mapping.items():
             if result_key == key:
-                value = getattr(self, field_name)
-                if value is not None:
-                    return value
-                raise KeyError(key)
+                return getattr(self, field_name)
 
         if key in self.result_data:
             return self.result_data[key]
@@ -1069,7 +1067,7 @@ class UnifiedTaskResult:
         This enables `result.get('key')` and `result.get('key', default)` on UTR objects,
         maintaining backward compatibility with code that accesses module results as dicts.
 
-        Returns the value for key if found, otherwise returns default.
+        Returns the value for key if found (even if None), otherwise returns default.
         """
         try:
             value = self[key]
@@ -1078,35 +1076,38 @@ class UnifiedTaskResult:
             return default
 
     def keys(self) -> t.KeysView[str]:
-        """Return keys of the UTR as a dict-like view."""
+        """Return keys of the UTR as a dict-like view, including None fields.
+
+        Note: This differs from as_result_dict() which excludes None fields.
+        """
         result = {}
         field_mapping = self._get_field_name_to_result_key_mapping(for_callback=False, for_round_trip=False)
         for field_name, result_key in field_mapping.items():
-            value = getattr(self, field_name)
-            if value is not None:
-                result[result_key] = value
+            result[result_key] = getattr(self, field_name)
         result.update(self.result_data)
         return result.keys()
 
     def values(self) -> t.ValuesView[t.Any]:
-        """Return values of the UTR as a dict-like view."""
+        """Return values of the UTR as a dict-like view, including None values.
+
+        Note: This differs from as_result_dict() which excludes None fields.
+        """
         result = {}
         field_mapping = self._get_field_name_to_result_key_mapping(for_callback=False, for_round_trip=False)
         for field_name, result_key in field_mapping.items():
-            value = getattr(self, field_name)
-            if value is not None:
-                result[result_key] = value
+            result[result_key] = getattr(self, field_name)
         result.update(self.result_data)
         return result.values()
 
     def items(self) -> t.ItemsView[str, t.Any]:
-        """Return items of the UTR as a dict-like view."""
+        """Return items of the UTR as a dict-like view, including None values.
+
+        Note: This differs from as_result_dict() which excludes None fields.
+        """
         result = {}
         field_mapping = self._get_field_name_to_result_key_mapping(for_callback=False, for_round_trip=False)
         for field_name, result_key in field_mapping.items():
-            value = getattr(self, field_name)
-            if value is not None:
-                result[result_key] = value
+            result[result_key] = getattr(self, field_name)
         result.update(self.result_data)
         return result.items()
 

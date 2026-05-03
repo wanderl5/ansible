@@ -389,7 +389,7 @@ class ActionModule(ActionBase):
         if not module_return.result_data.get('checksum'):
             module_return.result_data['checksum'] = local_checksum
 
-        result.update(module_return.to_dict())
+        result.update(module_return)
         return result
 
     def _create_content_tempfile(self, content):
@@ -564,7 +564,7 @@ class ActionModule(ActionBase):
             module_return = self._execute_module(module_name='ansible.legacy.file', module_args=new_module_args, task_vars=task_vars)
 
             if module_return.failed:
-                result.update(module_return.to_dict())
+                result.update(module_return)
                 return result
 
             module_executed = True
@@ -591,13 +591,13 @@ class ActionModule(ActionBase):
             module_executed = True
 
             if module_return.failed:
-                result.update(module_return.to_dict())
+                result.update(module_return)
                 return result
 
             changed = changed or module_return.changed
 
         if module_executed and len(source_files['files']) == 1:
-            result.update(module_return.to_dict())
+            result.update(module_return)
 
             # the file module returns the file path as 'path', but
             # the copy module uses 'dest', so add it if it's not there
