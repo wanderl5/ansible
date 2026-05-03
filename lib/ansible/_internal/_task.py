@@ -1011,6 +1011,22 @@ class UnifiedTaskResult:
 
         return result
 
+    def to_dict(self) -> dict[str, object]:
+        """Return a dict representation with all fields including None values.
+
+        This is distinct from as_result_dict() which filters out None values.
+        Used primarily for internal operations like merge_hash that need
+        the complete dict representation.
+        """
+        result: dict[str, t.Any] = {
+            result_key: getattr(self, field_name)
+            for field_name, result_key in self._get_field_name_to_result_key_mapping(for_callback=False, for_round_trip=False).items()
+        }
+
+        result.update(self.result_data)
+
+        return result
+
     def finalize_registered_values(self) -> None:
         task_ctx = TaskContext.current()
 

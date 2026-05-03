@@ -109,22 +109,22 @@ class ActionModule(ActionBase):
             remote_data = None
             if remote_checksum in (None, '1', ''):
                 slurpres = self._execute_module(module_name='ansible.legacy.slurp', module_args=dict(src=source), task_vars=task_vars)
-                if slurpres.get('failed'):
+                if slurpres.failed:
                     if not fail_on_missing:
                         result['file'] = source
                         result['changed'] = False
                     else:
-                        result.update(slurpres)
+                        result.update(slurpres.to_dict())
 
-                    if 'not found' in slurpres.get('msg', ''):
+                    if 'not found' in (slurpres.msg or ''):
                         result['msg'] = "the remote file does not exist, not transferring, ignored"
-                    elif slurpres.get('msg', '').lower().startswith('source is a directory'):
+                    elif (slurpres.msg or '').lower().startswith('source is a directory'):
                         result['msg'] = "remote file is a directory, fetch cannot work on directories"
 
                     return result
                 else:
-                    if slurpres['encoding'] == 'base64':
-                        remote_data = base64.b64decode(slurpres['content'])
+                    if slurpres.result_data.get('encoding') == 'base64':
+                        remote_data = base64.b64decode(slurpres.result_data['content'])
                     if remote_data is not None:
                         remote_checksum = checksum_s(remote_data)
 
