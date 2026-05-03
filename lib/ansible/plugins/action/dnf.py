@@ -79,6 +79,6 @@ class ActionModule(ActionBase):
 
                 display.vvvv("Running %s as the backend for the dnf action plugin" % module)
                 result.update(self._execute_module(
-                    module_name=module, module_args=new_module_args, task_vars=task_vars, wrap_async=self._task.async_val).to_dict())
+                    module_name=module, module_args=new_module_args, task_vars=task_vars, wrap_async=self._task.async_val))
 
         return result

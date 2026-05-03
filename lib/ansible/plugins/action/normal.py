@@ -35,7 +35,7 @@ class ActionModule(ActionBase):
         wrap_async = self._task.async_val
 
         # do work!
-        result = merge_hash(result, self._execute_module(task_vars=task_vars, wrap_async=wrap_async).to_dict())
+        result = merge_hash(result, self._execute_module(task_vars=task_vars, wrap_async=wrap_async))
 
         # hack to keep --verbose from showing all the setup module result
         # moved from setup module as now we filter out all _ansible_ from result
