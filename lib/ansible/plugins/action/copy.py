@@ -597,7 +597,7 @@ class ActionModule(ActionBase):
             changed = changed or module_return.changed
 
         if module_executed and len(source_files['files']) == 1:
-            result.update(module_return)
+            result.update(module_return.to_dict())
 
             # the file module returns the file path as 'path', but
             # the copy module uses 'dest', so add it if it's not there
