@@ -142,13 +142,13 @@ class ActionModule(ActionBase):
             module_name='ansible.legacy.setup',
             module_args={'gather_subset': 'min'})
         try:
-            if module_output.get('failed', False):
+            if module_output.failed:
                 raise AnsibleError('Failed to determine system distribution. {0}, {1}'.format(
-                    to_native(module_output['module_stdout']).strip(),
-                    to_native(module_output['module_stderr']).strip()))
-            distribution['name'] = module_output['ansible_facts']['ansible_distribution'].lower()
-            distribution['version'] = to_text(module_output['ansible_facts']['ansible_distribution_version'].split('.')[0])
-            distribution['family'] = to_text(module_output['ansible_facts']['ansible_os_family'].lower())
+                    to_native(module_output.module_stdout).strip(),
+                    to_native(module_output.module_stderr).strip()))
+            distribution['name'] = module_output.ansible_facts['ansible_distribution'].lower()
+            distribution['version'] = to_text(module_output.ansible_facts['ansible_distribution_version'].split('.')[0])
+            distribution['family'] = to_text(module_output.ansible_facts['ansible_os_family'].lower())
             display.debug("{action}: distribution: {dist}".format(action=self._task.action, dist=distribution))
             return distribution
         except KeyError as ke:
@@ -194,7 +194,7 @@ class ActionModule(ActionBase):
                 }
             )
 
-            full_path = [x['path'] for x in find_result['files']]
+            full_path = [x['path'] for x in find_result.result_data.get('files', [])]
             if not full_path:
                 raise AnsibleError('Unable to find command "{0}" in search paths: {1}'.format(shutdown_bin, search_paths))
             return full_path[0]

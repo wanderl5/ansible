@@ -386,10 +386,10 @@ class ActionModule(ActionBase):
             # Execute the file module.
             module_return = self._execute_module(module_name='ansible.legacy.file', module_args=new_module_args, task_vars=task_vars)
 
-        if not module_return.get('checksum'):
-            module_return['checksum'] = local_checksum
+        if not module_return.result_data.get('checksum'):
+            module_return.result_data['checksum'] = local_checksum
 
-        result.update(module_return)
+        result.update(module_return.to_dict())
         return result
 
     def _create_content_tempfile(self, content):
@@ -471,7 +471,7 @@ class ActionModule(ActionBase):
         # if we have first_available_file in our vars
         # look up the files and use the first one we find as src
         elif remote_src:
-            result.update(self._execute_module(module_name='ansible.legacy.copy', task_vars=task_vars))
+            result.update(self._execute_module(module_name='ansible.legacy.copy', task_vars=task_vars).to_dict())
             return result
         else:
             # find_needle returns a path that may not have a trailing slash on
@@ -563,12 +563,12 @@ class ActionModule(ActionBase):
 
             module_return = self._execute_module(module_name='ansible.legacy.file', module_args=new_module_args, task_vars=task_vars)
 
-            if module_return.get('failed'):
-                result.update(module_return)
+            if module_return.failed:
+                result.update(module_return.to_dict())
                 return result
 
             module_executed = True
-            changed = changed or module_return.get('changed', False)
+            changed = changed or module_return.changed
 
         for target_path, dest_path in source_files['symlinks']:
             # Copy symlinks over
@@ -590,11 +590,11 @@ class ActionModule(ActionBase):
             module_return = self._execute_module(module_name='ansible.legacy.file', module_args=new_module_args, task_vars=task_vars)
             module_executed = True
 
-            if module_return.get('failed'):
-                result.update(module_return)
+            if module_return.failed:
+                result.update(module_return.to_dict())
                 return result
 
-            changed = changed or module_return.get('changed', False)
+            changed = changed or module_return.changed
 
         if module_executed and len(source_files['files']) == 1:
             result.update(module_return)

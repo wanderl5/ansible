@@ -68,16 +68,16 @@ class ActionModule(ActionBase):
                             module_args=dict(filter='ansible_pkg_mgr', gather_subset='!all'),
                             task_vars=task_vars,
                         )
-                        if facts.get("failed", False):
+                        if facts.failed:
                             raise AnsibleActionFail(
-                                f"Failed to fetch ansible_pkg_mgr to determine the package action backend: {facts.get('msg')}",
-                                result=facts,
+                                f"Failed to fetch ansible_pkg_mgr to determine the package action backend: {facts.msg}",
+                                result=facts.to_dict(),
                             )
                         pmgr = 'ansible_pkg_mgr'
 
                     try:
                         # actually get from facts
-                        module = facts['ansible_facts'][pmgr]
+                        module = facts.ansible_facts[pmgr]
                     except KeyError:
                         raise AnsibleActionFail('Could not detect a package manager. Try using the "use" option.')
 
@@ -99,7 +99,7 @@ class ActionModule(ActionBase):
                         module = 'ansible.legacy.' + module
 
                     display.vvvv("Running %s" % module)
-                    return self._execute_module(module_name=module, module_args=new_module_args, task_vars=task_vars, wrap_async=self._task.async_val)
+                    return self._execute_module(module_name=module, module_args=new_module_args, task_vars=task_vars, wrap_async=self._task.async_val).to_dict()
             else:
                 raise AnsibleActionFail('Could not detect which package manager to use. Try gathering facts or setting the "use" option.')
         finally:

@@ -13,6 +13,7 @@ from ansible.executor.module_common import _apply_action_arg_defaults
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible.plugins.action import ActionBase
 from ansible.utils.vars import merge_hash
+from ansible._internal import _task
 from ansible._internal._errors import _error_utils
 
 
@@ -57,12 +58,12 @@ class ActionModule(ActionBase):
 
         return mod_args
 
-    def _combine_task_result(self, result: dict[str, t.Any], task_result: dict[str, t.Any]) -> dict[str, t.Any]:
+    def _combine_task_result(self, result: dict[str, t.Any], task_result: _task.UnifiedTaskResult) -> dict[str, t.Any]:
         """ builds the final result to return """
         filtered_res = {
-            'ansible_facts': task_result.get('ansible_facts', {}),
-            'warnings': task_result.get('warnings', []),
-            'deprecations': task_result.get('deprecations', []),
+            'ansible_facts': task_result.ansible_facts or {},
+            'warnings': task_result.warnings or [],
+            'deprecations': task_result.deprecations or [],
         }
 
         # on conflict the last plugin processed wins, but try to do deep merge and append to lists.
@@ -127,9 +128,9 @@ class ActionModule(ActionBase):
                 mod_args = self._get_module_args(fact_module, task_vars)
                 # TODO: use gather_timeout to cut module execution if module itself does not support gather_timeout
                 res = self._execute_module(module_name=fact_module, module_args=mod_args, task_vars=task_vars, wrap_async=False)
-                if res.get('failed', False):
+                if res.failed:
                     failed[fact_module] = res
-                elif res.get('skipped', False):
+                elif res.skipped:
                     skipped[fact_module] = res
                 else:
                     result = self._combine_task_result(result, res)
@@ -156,12 +157,12 @@ class ActionModule(ActionBase):
 
             while jobs:
                 for module in jobs:
-                    poll_args = {'jid': jobs[module]['ansible_job_id'], '_async_dir': os.path.dirname(jobs[module]['results_file'])}
+                    poll_args = {'jid': jobs[module].async_job_id, '_async_dir': os.path.dirname(jobs[module].result_data.get('results_file', ''))}
                     res = self._execute_module(module_name='ansible.legacy.async_status', module_args=poll_args, task_vars=task_vars, wrap_async=False)
-                    if res.get('finished', False):
-                        if res.get('failed', False):
+                    if res.finished:
+                        if res.failed:
                             failed[module] = res
-                        elif res.get('skipped', False):
+                        elif res.skipped:
                             skipped[module] = res
                         else:
                             result = self._combine_task_result(result, res)
@@ -187,7 +188,7 @@ class ActionModule(ActionBase):
 
             result.update(_error_utils.result_dict_from_captured_errors(
                 msg=f"The following modules failed to execute: {', '.join(failed.keys())}.",
-                errors=[r['exception'] for r in failed.values()],
+                errors=[r.exception for r in failed.values()],
             ))
 
         # tell executor facts were gathered

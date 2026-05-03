@@ -935,25 +935,26 @@ class ActionBase(ABC, _AnsiblePluginInfoMixin):
         mystat = self._execute_module(module_name='ansible.legacy.stat', module_args=module_args, task_vars=all_vars,
                                       wrap_async=False, ignore_unknown_opts=True)
 
-        if mystat.get('failed'):
-            msg = mystat.get('module_stderr')
+        if mystat.failed:
+            msg = mystat.module_stderr
             if not msg:
-                msg = mystat.get('module_stdout')
+                msg = mystat.module_stdout
             if not msg:
-                msg = mystat.get('msg')
+                msg = mystat.msg
             raise AnsibleError('Failed to get information on remote file (%s): %s' % (path, msg))
 
-        if not mystat['stat']['exists']:
+        stat_result = mystat.result_data.get('stat', {})
+        if not stat_result.get('exists'):
             # empty might be matched, 1 should never match, also backwards compatible
-            mystat['stat']['checksum'] = '1'
+            stat_result['checksum'] = '1'
 
         # happens sometimes when it is a dir and not on bsd
-        if 'checksum' not in mystat['stat']:
-            mystat['stat']['checksum'] = ''
-        elif not isinstance(mystat['stat']['checksum'], str):
-            raise AnsibleError("Invalid checksum returned by stat: expected a string type but got %s" % type(mystat['stat']['checksum']))
+        if 'checksum' not in stat_result:
+            stat_result['checksum'] = ''
+        elif not isinstance(stat_result['checksum'], str):
+            raise AnsibleError("Invalid checksum returned by stat: expected a string type but got %s" % type(stat_result['checksum']))
 
-        return mystat['stat']
+        return stat_result
 
     def _remote_expand_user(self, path, sudoable=True, pathsep=None):
         """ takes a remote path and performs tilde/$HOME expansion on the remote host """
@@ -1099,7 +1100,7 @@ class ActionBase(ABC, _AnsiblePluginInfoMixin):
         delete_remote_tmp: bool | None = None,
         wrap_async: bool = False,
         ignore_unknown_opts: bool = False,
-    ) -> dict[str, object]:
+    ) -> _task.UnifiedTaskResult:
         """
         Transfer and run a module along with its arguments.
         """
@@ -1317,7 +1318,7 @@ class ActionBase(ABC, _AnsiblePluginInfoMixin):
             utr.set_fact(self._discovered_interpreter_key, self._discovered_interpreter)
 
         display.debug("done with _execute_module (%s, %s)" % (module_name, module_args))
-        return utr.as_result_dict(for_round_trip=True)
+        return utr
 
     def _parse_returned_data(self, res: LowLevelExecuteCommandResult, profile: str) -> _task.UnifiedTaskResult:
         try:
@@ -1478,26 +1479,26 @@ class ActionBase(ABC, _AnsiblePluginInfoMixin):
             module_name='ansible.legacy.file', module_args=dict(path=destination, _diff_peek=True),
             task_vars=task_vars, persist_files=True)
 
-        if peek_result.get('failed', False):
-            display.warning(u"Failed to get diff between '%s' and '%s': %s" % (os.path.basename(source), destination, to_text(peek_result.get(u'msg', u''))))
+        if peek_result.failed:
+            display.warning(u"Failed to get diff between '%s' and '%s': %s" % (os.path.basename(source), destination, to_text(peek_result.msg or '')))
             return diff
 
-        if peek_result.get('rc', 0) == 0:
+        if peek_result.rc == 0:
 
-            if peek_result.get('state') in (None, 'absent'):
+            if peek_result.state in (None, 'absent'):
                 diff['before'] = u''
-            elif peek_result.get('appears_binary'):
+            elif peek_result.appears_binary:
                 diff['dst_binary'] = 1
-            elif peek_result.get('size') and C.MAX_FILE_SIZE_FOR_DIFF > 0 and peek_result['size'] > C.MAX_FILE_SIZE_FOR_DIFF:
+            elif peek_result.size and C.MAX_FILE_SIZE_FOR_DIFF > 0 and peek_result.size > C.MAX_FILE_SIZE_FOR_DIFF:
                 diff['dst_larger'] = C.MAX_FILE_SIZE_FOR_DIFF
             else:
                 display.debug(u"Slurping the file %s" % destination)
                 dest_result = self._execute_module(
                     module_name='ansible.legacy.slurp', module_args=dict(path=destination),
                     task_vars=task_vars, persist_files=True)
-                if 'content' in dest_result:
-                    dest_contents = dest_result['content']
-                    if dest_result['encoding'] == u'base64':
+                if 'content' in dest_result.result_data:
+                    dest_contents = dest_result.result_data['content']
+                    if dest_result.result_data['encoding'] == u'base64':
                         dest_contents = base64.b64decode(dest_contents)
                     else:
                         raise AnsibleError("unknown encoding in content option, failed: %s" % to_native(dest_result))

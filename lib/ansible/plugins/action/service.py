@@ -58,7 +58,7 @@ class ActionModule(ActionBase):
                     module_name='ansible.legacy.setup',
                     module_args=dict(gather_subset='!all', filter='ansible_service_mgr'), task_vars=task_vars)
                 self._display.debug("Facts %s" % facts)
-                module = facts.get('ansible_facts', {}).get('ansible_service_mgr', 'auto')
+                module = facts.ansible_facts.get('ansible_service_mgr', 'auto') if facts.ansible_facts else 'auto'
 
             if not module or module == 'auto' or not self._shared_loader_obj.module_loader.has_plugin(module):
                 module = 'ansible.legacy.service'
@@ -84,7 +84,7 @@ class ActionModule(ActionBase):
                     module = 'ansible.legacy.' + module
 
                 self._display.vvvv("Running %s" % module)
-                return self._execute_module(module_name=module, module_args=new_module_args, task_vars=task_vars, wrap_async=self._task.async_val)
+                return self._execute_module(module_name=module, module_args=new_module_args, task_vars=task_vars, wrap_async=self._task.async_val).to_dict()
             else:
                 raise AnsibleActionFail('Could not detect which service manager to use. Try gathering facts or setting the "use" option.')
 

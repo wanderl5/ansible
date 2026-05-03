@@ -41,14 +41,14 @@ class ActionModule(ActionBase):
                 module_name="ansible.legacy.setup", module_args=dict(filter="ansible_pkg_mgr", gather_subset="!all"),
                 task_vars=task_vars)
 
-            if facts.get("failed", False):
+            if facts.failed:
                 raise AnsibleActionFail(
-                    f"Failed to fetch ansible_pkg_mgr to determine the dnf action backend: {facts.get('msg')}",
-                    result=facts,
+                    f"Failed to fetch ansible_pkg_mgr to determine the dnf action backend: {facts.msg}",
+                    result=facts.to_dict(),
                 )
 
             display.debug("Facts %s" % facts)
-            module = facts.get("ansible_facts", {}).get("ansible_pkg_mgr", "auto")
+            module = facts.ansible_facts.get("ansible_pkg_mgr", "auto") if facts.ansible_facts else "auto"
             if (not self._task.delegate_to or self._task.delegate_facts) and module != 'auto':
                 result['ansible_facts'] = {'pkg_mgr': module}
 
@@ -79,6 +79,6 @@ class ActionModule(ActionBase):
 
                 display.vvvv("Running %s as the backend for the dnf action plugin" % module)
                 result.update(self._execute_module(
-                    module_name=module, module_args=new_module_args, task_vars=task_vars, wrap_async=self._task.async_val))
+                    module_name=module, module_args=new_module_args, task_vars=task_vars, wrap_async=self._task.async_val).to_dict())
 
         return result

@@ -90,7 +90,7 @@ class ActionModule(ActionBase):
             ping_result = self._execute_module(module_name='ansible.legacy.ping', module_args=dict(), task_vars=task_vars)
 
             # Test module output
-            if ping_result['ping'] != 'pong':
+            if ping_result.result_data.get('ping') != 'pong':
                 raise Exception('ping test failed')
 
         start = datetime.now()
