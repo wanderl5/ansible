@@ -1,0 +1,8 @@
+---
+bugfixes:
+  - "_execute_module() now returns ``UnifiedTaskResult`` directly instead of converting to ``dict[str, object]`` via ``as_result_dict(for_round_trip=True)``."
+  - "``UnifiedTaskResult`` now supports dict-like access (``__getitem__``, ``__contains__``, ``get``) for backward compatibility with existing action plugin code."
+  - "``UnifiedTaskResult`` now supports dict iteration methods (``keys()``, ``values()``, ``items()``) enabling use with ``dict.update()`` and ``merge_hash()``."
+  - "Added ``to_dict()`` method to ``UnifiedTaskResult`` for cases where a complete dict representation including ``None`` values is needed."
+  - "Fixed ``copy.py`` action plugin where ``result.update(module_return)`` was incorrectly passing a ``UnifiedTaskResult`` object instead of converting to dict."
+  - "Fixed ``uri.py`` and ``unarchive.py`` action plugins to properly convert ``UnifiedTaskResult`` to dict before returning."
