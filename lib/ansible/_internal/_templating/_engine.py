@@ -294,27 +294,33 @@ class TemplateEngine:
                         raise TemplateEncountered()
                     else:
                         compiled_template = self._compile_expression(variable, options) if is_expression else self._compile_template(variable, options)
-                        
-                        # Use variables copy if we're in conditional evaluation context
+
+                        # Use proxy wrapper if we're in conditional evaluation context
+                        # to avoid modifying the original variables when lazy values are accessed
                         if in_conditional_eval:
-                            # Reuse the same copy logic as in evaluate_expression
-                            def _copy_vars(vars: dict[str, t.Any] | ChainMap[str, t.Any]) -> dict[str, t.Any]:
-                                if isinstance(vars, ChainMap):
-                                    copied_layers = []
-                                    for layer in vars.maps:
-                                        copied_layers.append(dict(layer))
-                                    combined = {}
-                                    for layer in reversed(copied_layers):
-                                        combined.update(layer)
-                                    return combined
-                                elif isinstance(vars, dict):
-                                    return dict(vars)
-                                else:
-                                    return dict(vars)
-                            template_vars = _copy_vars(self.available_variables)
+                            class _ReadOnlyProxy:
+                                def __init__(self, mapping):
+                                    self._mapping = mapping
+
+                                def __getitem__(self, key):
+                                    return self._mapping[key]
+
+                                def __contains__(self, key):
+                                    return key in self._mapping
+
+                                def get(self, key, default=None):
+                                    return self._mapping.get(key, default)
+
+                                def __iter__(self):
+                                    return iter(self._mapping)
+
+                                def __len__(self):
+                                    return len(self._mapping)
+
+                            template_vars = _ReadOnlyProxy(self.available_variables)
                         else:
                             template_vars = self.available_variables
-                            
+
                         template_result = compiled_template(template_vars)
                         template_result = self._post_render_mutation(variable, template_result, options)
                 except TemplateEncountered:
@@ -497,35 +503,32 @@ class TemplateEngine:
                 if not TrustedAsTemplate.is_tagged_on(expression):
                     raise TemplateTrustCheckFailedError(obj=expression)
 
-                # Use copies of variables to avoid modifying the original variables (e.g. losing TrustedAsTemplate tags)
-                # when they are accessed and potentially replaced in lazy containers during expression evaluation
-                def _copy_vars(vars: dict[str, t.Any] | ChainMap[str, t.Any]) -> dict[str, t.Any]:
-                    """Make a shallow copy of variables to protect the original values from modification."""
-                    if isinstance(vars, ChainMap):
-                        # If it's a ChainMap, copy each layer individually
-                        copied_layers = []
-                        for layer in vars.maps:
-                            # Make a shallow dict copy
-                            copied_layers.append(dict(layer))
-                        # Combine all copied layers into a single dict
-                        combined = {}
-                        for layer in reversed(copied_layers):
-                            combined.update(layer)
-                        return combined
-                    elif isinstance(vars, dict):
-                        # Simple dict shallow copy
-                        return dict(vars)
+                # When evaluating conditionals, use copies of variables to avoid modifying the original variables
+                # (e.g. losing TrustedAsTemplate tags) when they are accessed and potentially replaced in lazy containers
+                if _render_jinja_const_template:
+                    def _copy_vars(vars: dict[str, t.Any] | ChainMap[str, t.Any]) -> dict[str, t.Any]:
+                        if isinstance(vars, ChainMap):
+                            copied_layers = []
+                            for layer in vars.maps:
+                                copied_layers.append(dict(layer))
+                            combined = {}
+                            for layer in reversed(copied_layers):
+                                combined.update(layer)
+                            return combined
+                        elif isinstance(vars, dict):
+                            return dict(vars)
+                        else:
+                            return dict(vars)
+
+                    copied_available = _copy_vars(self.available_variables)
+
+                    if local_variables:
+                        copied_local = _copy_vars(local_variables)
+                        template_variables = ChainMap(copied_local, copied_available)
                     else:
-                        # Fallback: try to convert to dict and copy
-                        return dict(vars)
-                
-                copied_available = _copy_vars(self.available_variables)
-                
-                if local_variables:
-                    copied_local = _copy_vars(local_variables)
-                    template_variables = ChainMap(copied_local, copied_available)
+                        template_variables = copied_available
                 else:
-                    template_variables = copied_available
+                    template_variables = ChainMap(local_variables, self.available_variables) if local_variables else self.available_variables
 
                 compiled_template = self._compile_expression(expression, options)
 
