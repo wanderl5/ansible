@@ -262,17 +262,14 @@ class TemplateEngine:
 
             if template_ctx := TemplateContext.current(optional=True):
                 stop_on_template = template_ctx.stop_on_template
-                # Check if we're in a conditional evaluation context
-                in_conditional_eval = getattr(template_ctx, '_render_jinja_const_template', False)
             else:
                 stop_on_template = False
-                in_conditional_eval = False
 
             if mode is TemplateMode.STOP_ON_TEMPLATE:
                 stop_on_template = True
 
             with (
-                TemplateContext(template_value=variable, templar=self, options=options, stop_on_template=stop_on_template, _render_jinja_const_template=in_conditional_eval) as ctx,
+                TemplateContext(template_value=variable, templar=self, options=options, stop_on_template=stop_on_template) as ctx,
                 DeprecatedAccessAuditContext.when(ctx.is_top_level),
                 JinjaCallContext(accept_lazy_markers=True),  # let default Jinja marker behavior apply, since we're descending into a new template
             ):
@@ -294,34 +291,7 @@ class TemplateEngine:
                         raise TemplateEncountered()
                     else:
                         compiled_template = self._compile_expression(variable, options) if is_expression else self._compile_template(variable, options)
-
-                        # Use proxy wrapper if we're in conditional evaluation context
-                        # to avoid modifying the original variables when lazy values are accessed
-                        if in_conditional_eval:
-                            class _ReadOnlyProxy:
-                                def __init__(self, mapping):
-                                    self._mapping = mapping
-
-                                def __getitem__(self, key):
-                                    return self._mapping[key]
-
-                                def __contains__(self, key):
-                                    return key in self._mapping
-
-                                def get(self, key, default=None):
-                                    return self._mapping.get(key, default)
-
-                                def __iter__(self):
-                                    return iter(self._mapping)
-
-                                def __len__(self):
-                                    return len(self._mapping)
-
-                            template_vars = _ReadOnlyProxy(self.available_variables)
-                        else:
-                            template_vars = self.available_variables
-
-                        template_result = compiled_template(template_vars)
+                        template_result = compiled_template(self.available_variables)
                         template_result = self._post_render_mutation(variable, template_result, options)
                 except TemplateEncountered:
                     raise
@@ -503,32 +473,7 @@ class TemplateEngine:
                 if not TrustedAsTemplate.is_tagged_on(expression):
                     raise TemplateTrustCheckFailedError(obj=expression)
 
-                # When evaluating conditionals, use copies of variables to avoid modifying the original variables
-                # (e.g. losing TrustedAsTemplate tags) when they are accessed and potentially replaced in lazy containers
-                if _render_jinja_const_template:
-                    def _copy_vars(vars: dict[str, t.Any] | ChainMap[str, t.Any]) -> dict[str, t.Any]:
-                        if isinstance(vars, ChainMap):
-                            copied_layers = []
-                            for layer in vars.maps:
-                                copied_layers.append(dict(layer))
-                            combined = {}
-                            for layer in reversed(copied_layers):
-                                combined.update(layer)
-                            return combined
-                        elif isinstance(vars, dict):
-                            return dict(vars)
-                        else:
-                            return dict(vars)
-
-                    copied_available = _copy_vars(self.available_variables)
-
-                    if local_variables:
-                        copied_local = _copy_vars(local_variables)
-                        template_variables = ChainMap(copied_local, copied_available)
-                    else:
-                        template_variables = copied_available
-                else:
-                    template_variables = ChainMap(local_variables, self.available_variables) if local_variables else self.available_variables
+                template_variables = ChainMap(local_variables, self.available_variables) if local_variables else self.available_variables
 
                 compiled_template = self._compile_expression(expression, options)
 

@@ -219,7 +219,10 @@ class _AnsibleLazyTemplateMixin:
             AnsibleAccessContext.current().access(new_value)
 
         if key is not _NoKeySentinel:
-            self._native_type.__setitem__(self, key, new_value)  # type: ignore  # pylint: disable=unnecessary-dunder-call
+            # Don't modify the original container when evaluating conditionals to preserve TrustedAsTemplate tags
+            ctx = TemplateContext.current(optional=True)
+            if not (ctx and ctx._render_jinja_const_template):
+                self._native_type.__setitem__(self, key, new_value)  # type: ignore  # pylint: disable=unnecessary-dunder-call
 
         return new_value
 
